@@ -32,6 +32,16 @@
   #rest { opacity: .7; }
   #more { margin-top: 6px; padding: 10px 12px; border-radius: 6px; background: rgb(20 14 10 / .85); min-width: 230px; }
   #more p { margin: 0 0 8px; white-space: pre-line; }
+  #tracks { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 4px; padding: 4px;
+    border-radius: 8px; background: rgb(20 14 10 / .72); max-width: calc(100vw - 150px); }
+  #tracks button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-height: 36px; padding: 4px 10px;
+    font-size: 13px; line-height: 1.2; white-space: nowrap; background: transparent; color: #cdbfae; border-radius: 6px; }
+  #tracks button:hover { background: rgb(243 235 223 / .1); }
+  #tracks button small { font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
+  #tracks button[aria-pressed=true] { background: rgb(255 210 122 / .16); color: #ffd27a; box-shadow: inset 0 0 0 1px rgb(255 210 122 / .55); }
+  #tracks button[data-loading=true] small { color: #ffd27a; opacity: 1; }
+  @media (max-width: 900px) { #tracks button { padding: 4px 7px; font-size: 12px; } }
+  @media (max-width: 640px) { #tracks { top: auto; bottom: 76px; right: 50%; transform: translateX(50%); max-width: calc(100vw - 16px); } #tracks button span { font-size: 11px; } }
   #load { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; background: #17110d; }
   @media (max-width: 560px) { .bar { flex-wrap: wrap; } #hint { order: -1; flex-basis: 100%; min-height: 1.4em; } }
 </style>
@@ -49,6 +59,7 @@
     </svg>
   </button>
 </div>
+<div id="tracks" role="group" aria-label="Track"></div>
 <div id="meter">
   <button id="fps" type="button" aria-expanded="false" title="Show performance details"><span id="rate">… fps</span> <span id="rest"></span></button>
   <div id="more" hidden><p id="detail"></p><p id="audio"></p></div>

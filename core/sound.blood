@@ -2,6 +2,7 @@
 namespace mixer
 
 pub const LAYERS: u32 = 12
+pub const TRACKS: u32 = 4
 
 pub const SFX_TICK: u32 = 0
 pub const SFX_STOP: u32 = 1
@@ -75,8 +76,26 @@ priv fn step_ns(g: audio.Groove, bar: u32, sixteenth: u32) -> u64 {
     g.step_time_ns((bar - 1) * 16 + sixteenth, 0)
 }
 
-/// Four-bar stereo loop for pad `id`.
-pub fn layer(id: u32) -> Vec<f32> {
+/// Base tempo of track `track` (out-of-range tracks fall back to track 0).
+pub fn track_bpm(track: u32) -> f32 {
+    match track {
+        1 => 118.0
+        2 => 78.0
+        3 => 132.0
+        _ => BPM
+    }
+}
+
+/// Four-bar stereo loop for pad `id` of `track`. Track 0 is the original Midnight 92 groove.
+pub fn layer(track: u32, id: u32) -> Vec<f32> {
+    if track == 1 { return neon_drive(id) }
+    if track == 2 { return velvet_dub(id) }
+    if track == 3 { return circuit_break(id) }
+    midnight(id)
+}
+
+/// Track 0, Midnight 92: 92 BPM, D minor.
+priv fn midnight(id: u32) -> Vec<f32> {
     let g = audio.Groove.mpc(BPM.to_f64(), 54.0)
     let key = audio.Key.d_minor()
     let dur = g.grid.bars_ns(4)
@@ -175,6 +194,359 @@ pub fn layer(id: u32) -> Vec<f32> {
             sc.modal_hit(audio.ModalSpec {
                 at_ns: step_ns(g, 3, 0), midi: 55.0, vel: 0.62, pan: 0.2
                 material: .Glass, tight: 0.3, bright: 0.5, room: 0.85
+            })
+            target = -24.5
+        }
+    }
+    sc.master_target(target, -3.0)
+    let out = sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(g.grid, 4, 1))
+    move out.samples
+}
+
+/// Track 1, Neon Drive: 118 BPM, A minor. Four-on-the-floor synthwave.
+priv fn neon_drive(id: u32) -> Vec<f32> {
+    let g = audio.Groove.mpc(track_bpm(1).to_f64(), 50.0)
+    let key = audio.Key.minor(9u8)
+    let dur = g.grid.bars_ns(4)
+    let sc = audio.Score.new(g, key, dur)
+    sc.sidechain_pump_db(-2.0)
+    let kit = audio.Rack.braun_kit().punch(0.9).bright(0.7)
+    let glass = audio.Rack.glass_fm_pluck().room(0.55).bright(0.72)
+    let roots: [f32; 4] = [33.0, 29.0, 36.0, 31.0]
+    let target: f32 = -20.0
+    match id {
+        0 => {
+            sc.drums(kit, .Kick, 1, 4, "x...x...x...x...", "9...8...9...8...")
+            target = -18.0
+        }
+        1 => {
+            sc.drums(kit, .Clap, 1, 4, "....x.......x...", "....8.......8...")
+            target = -20.0
+        }
+        2 => {
+            sc.drums(kit, .ClosedHat, 1, 4, "..x...x...x...x.", "..7...6...7...6.")
+            sc.drums(kit, .ClosedHat, 1, 4, "x.x.x.x.x.x.x.x.", "3.2.3.2.3.2.3.2.")
+            target = -25.0
+        }
+        3 => {
+            sc.drums(kit, .Rim, 1, 4, "......x.......x.", "......5.......6.")
+            target = -23.0
+        }
+        4 => {
+            sc.drums(kit, .Clap, 1, 4, "....x.......x..x", "....6.......6..3")
+            target = -21.5
+        }
+        5 => {
+            sc.drums(kit, .OpenHat, 1, 4, "..x...x...x...x.", "4...4...4...4...")
+            target = -25.0
+        }
+        6 => {
+            let sub = audio.Rack.warm_analog_sub().punch(0.85)
+            for b in 0u32..4 {
+                let n = roots[b.to_u64()]
+                for k in 0u32..8 {
+                    let oct = if k % 2 == 1 { 12.0 } else { 0.0 }
+                    sc.bass_note_ns(sub, step_ns(g, b + 1, k * 2), at_ms(190.0), n + oct, if k % 2 == 1 { 0.62 } else { 0.9 }, 6.0)
+                }
+            }
+            target = -18.5
+        }
+        7 => {
+            sc.space(1.1, 8.0, 0.45, 0.8)
+            let notes: [f32; 16] = [69.0, 72.0, 76.0, 79.0, 81.0, 79.0, 76.0, 72.0, 69.0, 72.0, 76.0, 81.0, 84.0, 81.0, 76.0, 72.0]
+            for i in 0u32..64 {
+                let bar = i / 16
+                let shift: f32 = match bar { 1 => -4.0, 2 => 3.0, 3 => -2.0, _ => 0.0 }
+                sc.string_pluck(audio.PluckSpec {
+                    at_ns: step_ns(g, bar + 1, i % 16), midi: notes[(i % 16).to_u64()] + shift, vel: if i % 4 == 0 { 0.7 } else { 0.55 }
+                    pan: if i % 2 == 0 { -0.3 } else { 0.3 }, damping: 0.22, bright: 0.78, room: 0.25
+                })
+            }
+            target = -22.0
+        }
+        8 => {
+            sc.space(2.4, 14.0, 0.5, 1.2)
+            let chords = [
+                audio.Chord.from_intervals(57u8, 3, 7, 12, 4), audio.Chord.from_intervals(53u8, 4, 7, 12, 4),
+                audio.Chord.from_intervals(48u8, 4, 7, 11, 4), audio.Chord.from_intervals(55u8, 4, 7, 10, 4),
+            ]
+            for b in 0u32..4 {
+                sc.glass_chord_ns(glass, step_ns(g, b + 1, 0), chords[b.to_u64()], 0.5, 60.0, 3.6, 7.0, 18.0)
+                sc.glass_chord_ns(glass, step_ns(g, b + 1, 10), chords[b.to_u64()], 0.32, 30.0, 1.6, 7.0, 10.0)
+            }
+            target = -21.5
+        }
+        9 => {
+            sc.space(1.8, 12.0, 0.45, 1.1)
+            let line: [(u32, u32, f32); 10] = [(1, 0, 81.0), (1, 6, 84.0), (1, 12, 83.0), (2, 0, 81.0), (2, 8, 77.0), (3, 0, 84.0), (3, 6, 88.0), (3, 12, 86.0), (4, 0, 83.0), (4, 8, 79.0)]
+            for k in 0u64..10 {
+                let (bar, s, midi) = line[k]
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, bar, s), midi, vel: 0.6, pan: -0.1
+                    material: .Bell, tight: 0.2, bright: 0.6, room: 0.6
+                })
+            }
+            target = -22.5
+        }
+        10 => {
+            sc.space(2.8, 20.0, 0.4, 1.3)
+            let vox: [f32; 4] = [76.0, 72.0, 79.0, 74.0]
+            for b in 0u32..4 {
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, b + 1, 8), midi: vox[b.to_u64()], vel: 0.45, pan: 0.2
+                    material: .Glass, tight: 0.15, bright: 0.45, room: 0.85
+                })
+            }
+            target = -24.0
+        }
+        _ => {
+            sc.space(3.2, 22.0, 0.35, 1.4)
+            sc.drums(kit, .OpenHat, 1, 4, "..............x.", "5..............4")
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 1, 0), midi: 45.0, vel: 0.7, pan: 0.0
+                material: .Metal, tight: 0.35, bright: 0.6, room: 0.85
+            })
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 3, 0), midi: 52.0, vel: 0.6, pan: -0.2
+                material: .Glass, tight: 0.25, bright: 0.55, room: 0.9
+            })
+            target = -24.5
+        }
+    }
+    sc.master_target(target, -3.0)
+    let out = sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(g.grid, 4, 1))
+    move out.samples
+}
+
+/// Track 2, Velvet Dub: 78 BPM, C minor. Laid-back, heavily swung lo-fi dub.
+priv fn velvet_dub(id: u32) -> Vec<f32> {
+    let g = audio.Groove.mpc(track_bpm(2).to_f64(), 63.0)
+    let key = audio.Key.minor(0u8)
+    let dur = g.grid.bars_ns(4)
+    let sc = audio.Score.new(g, key, dur)
+    sc.sidechain_pump_db(-0.8)
+    let kit = audio.Rack.braun_kit().warm(0.8).bright(0.35).tight(0.6)
+    let glass = audio.Rack.glass_fm_pluck().room(0.8).warm(0.6)
+    let roots: [f32; 4] = [36.0, 32.0, 34.0, 31.0]
+    let target: f32 = -20.0
+    match id {
+        0 => {
+            sc.drums(kit, .Kick, 1, 4, "x.......x..x....", "9.......7..6....")
+            target = -18.5
+        }
+        1 => {
+            sc.drums(kit, .Rim, 1, 4, "....x.......x...", "....7.......7...")
+            target = -21.0
+        }
+        2 => {
+            sc.drums(kit, .ClosedHat, 1, 4, "x..x..x.x..x..x.", "6..4..5.6..4..5.")
+            target = -26.0
+        }
+        3 => {
+            sc.drums(kit, .Rim, 1, 4, "..x......x....x.", "..4......5....3.")
+            target = -23.0
+        }
+        4 => {
+            sc.drums(kit, .Clap, 1, 4, "............x...", "............5...")
+            target = -23.0
+        }
+        5 => {
+            sc.drums(kit, .OpenHat, 1, 4, "......x.........", "4.....5.........")
+            target = -25.0
+        }
+        6 => {
+            let sub = audio.Rack.warm_analog_sub().warm(0.95).bright(0.3)
+            for b in 0u32..4 {
+                let n = roots[b.to_u64()]
+                sc.bass_note_ns(sub, step_ns(g, b + 1, 0), at_ms(900.0), n, 0.9, 20.0)
+                sc.bass_note_ns(sub, step_ns(g, b + 1, 7), at_ms(500.0), n, 0.6, 20.0)
+                sc.bass_note_ns(sub, step_ns(g, b + 1, 11), at_ms(420.0), n + 7.0, 0.55, 24.0)
+            }
+            target = -18.5
+        }
+        7 => {
+            sc.space(1.8, 14.0, 0.55, 1.0)
+            let notes: [(u32, f32); 6] = [(2, 67.0), (5, 70.0), (9, 74.0), (11, 72.0), (13, 70.0), (15, 67.0)]
+            for b in 0u32..4 {
+                for k in 0u64..6 {
+                    let (s, midi) = notes[k]
+                    if (b + k.to_u32()) % 3 == 2 { continue }
+                    sc.string_pluck(audio.PluckSpec {
+                        at_ns: step_ns(g, b + 1, s), midi: midi - (b % 2).to_f32() * 2.0, vel: 0.5
+                        pan: if k % 2 == 0 { -0.4 } else { 0.4 }, damping: 0.4, bright: 0.4, room: 0.5
+                    })
+                }
+            }
+            target = -23.0
+        }
+        8 => {
+            sc.space(3.0, 24.0, 0.6, 1.4)
+            let chords = [
+                audio.Chord.from_intervals(51u8, 3, 7, 14, 4), audio.Chord.from_intervals(56u8, 3, 7, 14, 4),
+                audio.Chord.from_intervals(58u8, 4, 7, 14, 4), audio.Chord.from_intervals(55u8, 4, 7, 14, 4),
+            ]
+            for b in 0u32..4 {
+                sc.glass_chord_ns(glass, step_ns(g, b + 1, 4), chords[b.to_u64()], 0.5, 40.0, 3.4, 8.0, 20.0)
+            }
+            target = -21.5
+        }
+        9 => {
+            sc.space(2.2, 18.0, 0.55, 1.2)
+            let line: [(u32, u32, f32); 6] = [(1, 10, 75.0), (2, 2, 74.0), (2, 12, 70.0), (3, 6, 79.0), (4, 2, 77.0), (4, 10, 74.0)]
+            for k in 0u64..6 {
+                let (bar, s, midi) = line[k]
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, bar, s), midi, vel: 0.5, pan: 0.25
+                    material: .Bell, tight: 0.18, bright: 0.3, room: 0.8
+                })
+            }
+            target = -24.0
+        }
+        10 => {
+            sc.space(3.4, 26.0, 0.45, 1.5)
+            let vox: [f32; 4] = [67.0, 63.0, 65.0, 62.0]
+            for b in 0u32..4 {
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, b + 1, 0), midi: vox[b.to_u64()], vel: 0.48, pan: -0.2
+                    material: .Glass, tight: 0.12, bright: 0.3, room: 0.95
+                })
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, b + 1, 10), midi: vox[b.to_u64()] + 7.0, vel: 0.32, pan: 0.3
+                    material: .Glass, tight: 0.12, bright: 0.3, room: 0.95
+                })
+            }
+            target = -24.0
+        }
+        _ => {
+            sc.space(3.8, 30.0, 0.5, 1.6)
+            sc.drums(kit, .OpenHat, 1, 4, "........x.......", "........4.......")
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 2, 8), midi: 48.0, vel: 0.6, pan: 0.0
+                material: .Metal, tight: 0.3, bright: 0.35, room: 0.95
+            })
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 4, 8), midi: 55.0, vel: 0.55, pan: 0.25
+                material: .Glass, tight: 0.2, bright: 0.35, room: 0.95
+            })
+            target = -25.0
+        }
+    }
+    sc.master_target(target, -3.0)
+    let out = sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(g.grid, 4, 1))
+    move out.samples
+}
+
+/// Track 3, Circuit Break: 132 BPM, F minor. Syncopated breakbeat electro.
+priv fn circuit_break(id: u32) -> Vec<f32> {
+    let g = audio.Groove.mpc(track_bpm(3).to_f64(), 56.0)
+    let key = audio.Key.minor(5u8)
+    let dur = g.grid.bars_ns(4)
+    let sc = audio.Score.new(g, key, dur)
+    sc.sidechain_pump_db(-1.6)
+    let kit = audio.Rack.braun_kit().punch(0.92).bright(0.75).tight(0.88)
+    let glass = audio.Rack.glass_fm_pluck().room(0.4).bright(0.8)
+    let roots: [f32; 4] = [29.0, 29.0, 32.0, 27.0]
+    let target: f32 = -20.0
+    match id {
+        0 => {
+            sc.drums(kit, .Kick, 1, 4, "x.....x...x.....", "9.....7...8.....")
+            sc.drums(kit, .Kick, 4, 4, "x.....x...x..x..", "9.....7...8..6..")
+            target = -18.0
+        }
+        1 => {
+            sc.drums(kit, .Clap, 1, 4, "....x.....x.x...", "....8.....5.7...")
+            target = -19.5
+        }
+        2 => {
+            sc.drums(kit, .ClosedHat, 1, 4, "xxxxxxxxxxxxxxxx", "7.4.5.4.6.4.5.4.")
+            target = -25.0
+        }
+        3 => {
+            sc.drums(kit, .Rim, 1, 4, "..x..x.....x..x.", "..5..4.....6..5.")
+            target = -22.0
+        }
+        4 => {
+            sc.drums(kit, .Clap, 1, 4, "..........x.....", "..........4.....")
+            target = -22.5
+        }
+        5 => {
+            sc.drums(kit, .OpenHat, 1, 4, "..x.......x...x.", "5.4.......5...4.")
+            target = -24.5
+        }
+        6 => {
+            let sub = audio.Rack.warm_analog_sub().punch(0.9).grit(0.4)
+            let hits: [(u32, f32, f32); 6] = [(0, 0.0, 0.9), (3, 0.0, 0.6), (6, 12.0, 0.75), (8, 0.0, 0.85), (11, 3.0, 0.6), (14, 12.0, 0.7)]
+            for b in 0u32..4 {
+                let n = roots[b.to_u64()]
+                for k in 0u64..6 {
+                    let (s, off, vel) = hits[k]
+                    sc.bass_note_ns(sub, step_ns(g, b + 1, s), at_ms(120.0), n + off, vel, 4.0)
+                }
+            }
+            target = -18.5
+        }
+        7 => {
+            sc.space(0.9, 6.0, 0.5, 0.7)
+            let notes: [f32; 8] = [77.0, 80.0, 84.0, 77.0, 87.0, 84.0, 80.0, 75.0]
+            for i in 0u32..32 {
+                if i % 4 == 3 { continue }
+                let bar = i / 8
+                sc.string_pluck(audio.PluckSpec {
+                    at_ns: step_ns(g, bar + 1, (i % 8) * 2), midi: notes[(i % 8).to_u64()] + if bar == 3 { -2.0 } else { 0.0 }, vel: 0.62
+                    pan: if i % 2 == 0 { -0.25 } else { 0.25 }, damping: 0.18, bright: 0.82, room: 0.2
+                })
+            }
+            target = -22.0
+        }
+        8 => {
+            sc.space(1.4, 10.0, 0.5, 0.9)
+            let chords = [
+                audio.Chord.from_intervals(53u8, 3, 7, 10, 4), audio.Chord.from_intervals(53u8, 3, 7, 13, 4),
+                audio.Chord.from_intervals(56u8, 3, 7, 10, 4), audio.Chord.from_intervals(51u8, 4, 7, 10, 4),
+            ]
+            for b in 0u32..4 {
+                for s in [3u32, 6, 11, 14] {
+                    sc.glass_chord_ns(glass, step_ns(g, b + 1, s), chords[b.to_u64()], 0.42, 6.0, 0.9, 5.0, 6.0)
+                }
+            }
+            target = -22.0
+        }
+        9 => {
+            sc.space(1.2, 9.0, 0.5, 0.9)
+            let line: [(u32, u32, f32); 12] = [(1, 0, 89.0), (1, 3, 87.0), (1, 8, 84.0), (2, 2, 86.0), (2, 6, 89.0), (2, 12, 92.0), (3, 0, 87.0), (3, 4, 84.0), (3, 10, 82.0), (4, 0, 80.0), (4, 6, 84.0), (4, 12, 87.0)]
+            for k in 0u64..12 {
+                let (bar, s, midi) = line[k]
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, bar, s), midi, vel: 0.58, pan: 0.15
+                    material: .Bell, tight: 0.45, bright: 0.7, room: 0.45
+                })
+            }
+            target = -22.5
+        }
+        10 => {
+            sc.space(1.8, 12.0, 0.45, 1.0)
+            for b in 0u32..4 {
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, b + 1, 6), midi: 72.0 + (b % 2).to_f32() * 3.0, vel: 0.5, pan: -0.2
+                    material: .Metal, tight: 0.5, bright: 0.6, room: 0.6
+                })
+                sc.modal_hit(audio.ModalSpec {
+                    at_ns: step_ns(g, b + 1, 14), midi: 77.0 - (b % 3).to_f32() * 2.0, vel: 0.4, pan: 0.3
+                    material: .Metal, tight: 0.55, bright: 0.65, room: 0.6
+                })
+            }
+            target = -24.0
+        }
+        _ => {
+            sc.space(2.4, 16.0, 0.4, 1.1)
+            sc.drums(kit, .OpenHat, 1, 4, "...............x", "...............6")
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 1, 0), midi: 41.0, vel: 0.7, pan: 0.0
+                material: .Metal, tight: 0.55, bright: 0.7, room: 0.7
+            })
+            sc.modal_hit(audio.ModalSpec {
+                at_ns: step_ns(g, 3, 8), midi: 48.0, vel: 0.62, pan: 0.2
+                material: .Metal, tight: 0.5, bright: 0.65, room: 0.75
             })
             target = -24.5
         }

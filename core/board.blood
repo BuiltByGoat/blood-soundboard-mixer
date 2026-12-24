@@ -3,6 +3,13 @@ namespace mixer
 
 pub const BPM: f32 = 92.0
 
+/// Switches the groove clock to `track`; the Tempo knob stays a rate multiplier around its base BPM.
+pub fn Game.choose_track(mut g: Game, track: u32) {
+    g.track = if track < TRACKS { track } else { 0 }
+}
+
+pub fn Game.bpm(g: Game) -> f32 { track_bpm(g.track) }
+
 pub fn Game.active_pads(g: Game) -> u64 {
     let n: u64 = 0
     for on in g.pads { if on { n += 1 } }
@@ -43,7 +50,7 @@ pub fn Game.clock_move(mut g: Game, dt: f32) {
         let tempo = 0.70 + g.dials[5].at * 0.60
         g.clock += dt * tempo
     }
-    let beats = g.clock * BPM / 60.0
+    let beats = g.clock * g.bpm() / 60.0
     g.beat = std.f32.fract(beats)
     let pulse = std.f32.pow(1.0 - g.beat, 3.2)
     for i in 0u64..PADS {
@@ -69,6 +76,6 @@ pub fn Game.master(g: Game) -> f32 {
 }
 
 pub fn Game.beat_index(g: Game) -> u64 {
-    let beats = g.clock * BPM / 60.0
+    let beats = g.clock * g.bpm() / 60.0
     beats.floor().to_u64() % BEAT_COUNT
 }

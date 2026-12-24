@@ -23,6 +23,7 @@ pub struct Game {
     pub cues: Vec<Cue>
     pub time: f32
     pub clock: f32
+    pub track: u32
     pub beat: f32
     pub calm: bool
     dist: f32
@@ -52,7 +53,7 @@ pub fn Game.new(seed: u32, calm: bool) -> Game {
         pad_sink: Vec.filled(PADS, 0.0)
         hover_pad: .None
         cues: []
-        time: 0.0, clock: 0.0, beat: 0.0, calm
+        time: 0.0, clock: 0.0, track: 0, beat: 0.0, calm
         dist: 62.0, pitch: 0.97, aspect: 1.33
         ray: math.Ray.new(math.Vec3.new(0.0, 50.0, 0.0), math.Vec3.NEG_Y)
         down: false, down_x: 0.0, down_y: 0.0, mx: 0.0, my: 0.0, travel: 0.0

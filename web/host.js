@@ -175,7 +175,13 @@ const ROOM = SFX + LAYERS_N, CURVE = SFX + LAYERS_N + 1, TOTAL = SFX + LAYERS_N 
 let set = null, fx = null, turning = true, lag = 0, groove = 1;
 const reels = [], STILL = 0.02;
 let worker = null, spare = false;
+const TRACK_SLOT = 100, TRACK_N = 4, XFADE = 0.04;
+const TRACK_NAMES = ["Midnight 92", "Neon Drive", "Velvet Dub", "Circuit Break"];
+const bankPcm = Array.from({ length: TRACK_N }, () => []), banks = Array.from({ length: TRACK_N }, () => []);
+let track = 0, pending = -1, synthTrack = -1, synthAt = 0, synthT0 = 0;
+const synthMs = [];
 function take(id, s) {
+  if (id >= TRACK_SLOT) return takeTrack(id, s);
   if (pcm[id]) return;
   pcm[id] = s;
   if (ac) load(id);
@@ -231,7 +237,9 @@ function load(id) {
     l[i] = s[j] + (f && f * (s[j + 2] - s[j])); r[i] = s[j + 1] + (f && f * (s[j + 3] - s[j + 1]));
   }
   sounds[id] = b;
-  if (id === ROOM) fx.room.buffer = b; else if (id >= SFX) layer(id - SFX);
+  if (id >= SFX && id < ROOM) banks[0][id - SFX] = b;
+  if (id === ROOM) fx.room.buffer = b; else if (id >= SFX && track === 0) layer(id - SFX);
+  if (banks[0].filter(Boolean).length === LAYERS_N) paintTracks();
 }
 function stalled() {
   if (!ac || ac.state !== "running") return false;
@@ -241,7 +249,7 @@ function stalled() {
 }
 function wake() {
   try { navigator.audioSession.type = "playback"; } catch {}
-  if (stalled()) { ac.close().catch(() => {}); ac = null; sounds.length = 0; layers.length = reels.length = 0; lastT = -1; }
+  if (stalled()) { ac.close().catch(() => {}); ac = null; sounds.length = 0; layers.length = reels.length = 0; for (const b of banks) b.length = 0; lastT = -1; }
   if (!ac) {
     ac = new (window.AudioContext ?? window.webkitAudioContext)({ latencyHint: "interactive" });
     out = ac.createGain();
@@ -256,6 +264,9 @@ function wake() {
     rack(0);
     loopAt = ac.currentTime + 0.05; lag = 0;
     for (let i = 0; i < TOTAL; i++) load(i);
+    for (let t = 1; t < TRACK_N; t++) for (let i = 0; i < LAYERS_N; i++) loadTrack(t, i);
+    if (pending >= 0 && ready(pending)) swap(pending);
+    else if (track > 0 && ready(track)) for (let i = 0; i < LAYERS_N; i++) layer(i);
   }
   if (ac.state !== "running") ac.resume().then(icon, icon);
 }
@@ -266,13 +277,14 @@ function chain() {
   f.low.type = "lowpass"; f.low.Q.value = 0.5;
   f.high.type = "highshelf"; f.high.frequency.value = 2600;
   f.gain.connect(f.hot).connect(f.bend).connect(f.cool).connect(f.low).connect(f.high).connect(f.level);
-  const time = 60 / 92 * 0.75, a = ac.createDelay(1), b = ac.createDelay(1), dull = ac.createBiquadFilter(), thin = ac.createBiquadFilter();
+  const time = 60 / trackBpm(track) * 0.75, a = ac.createDelay(1), b = ac.createDelay(1), dull = ac.createBiquadFilter(), thin = ac.createBiquadFilter();
   const left = ac.createStereoPanner(), right = ac.createStereoPanner(), wet = gain();
   a.delayTime.value = b.delayTime.value = time; left.pan.value = -0.55; right.pan.value = 0.55; wet.gain.value = 0.62;
   dull.type = "lowpass"; dull.frequency.value = 3400; dull.Q.value = 0.5; thin.type = "highpass"; thin.frequency.value = 180; thin.Q.value = 0.5;
   f.high.connect(f.echo).connect(thin).connect(dull).connect(a);
   a.connect(left).connect(wet); a.connect(f.back).connect(b); b.connect(right).connect(wet);
   f.back2 = gain(); b.connect(f.back2).connect(dull);
+  f.delays = [a, b];
   wet.connect(f.level); wet.connect(f.send); f.high.connect(f.send);
   f.send.connect(f.room).connect(f.level);
   return f;
@@ -325,6 +337,104 @@ function wav(s) {
   s.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
   return URL.createObjectURL(new Blob([v], { type: "audio/wav" }));
 }
+const trackBpm = (t) => X.sb_track_bpm(t);
+const ready = (t) => banks[t].filter(Boolean).length === LAYERS_N;
+function takeTrack(id, s) {
+  const t = Math.floor((id - TRACK_SLOT) / LAYERS_N), i = (id - TRACK_SLOT) % LAYERS_N;
+  if (t >= TRACK_N || bankPcm[t][i]) return;
+  bankPcm[t][i] = s;
+  if (ac) loadTrack(t, i);
+}
+function loadTrack(t, i) {
+  const s = bankPcm[t][i];
+  if (!s || banks[t][i]) return;
+  const n = Math.floor(s.length / 2), b = ac.createBuffer(2, n, RATE), l = b.getChannelData(0), r = b.getChannelData(1);
+  for (let k = 0; k < n; k++) { l[k] = s[2 * k]; r[k] = s[2 * k + 1]; }
+  banks[t][i] = b;
+  if (ready(t)) {
+    synthMs[t] = Math.round(performance.now() - synthT0);
+    synthTrack = -1;
+    if (pending === t) swap(t);
+    pump();
+  }
+  paintTracks();
+}
+// Synthesizes one layer per macrotask on the page's own module so the frame loop keeps drawing.
+// Synthesizes the pending track one layer per macrotask on the page's own module, so frames keep drawing.
+function pump() {
+  if (synthTrack >= 0 || pending < 1) return;
+  const t = pending;
+  if (bankPcm[t].filter(Boolean).length === LAYERS_N) return;
+  synthTrack = t; synthAt = 0; synthT0 = performance.now();
+  const next = () => {
+    while (synthAt < LAYERS_N && bankPcm[t][synthAt]) synthAt++;
+    if (synthAt === LAYERS_N) { synthTrack = -1; if (pending !== t && pending > 0) pump(); return; }
+    X.sb_layer(t, synthAt++);
+    setTimeout(next, 0);
+  };
+  setTimeout(next, 0);
+}
+function chooseTrack(t) {
+  t = ((t % TRACK_N) + TRACK_N) % TRACK_N;
+  if (pending < 0 && t === track) return;
+  if (t === track) { pending = -1; paintTracks(); return; }
+  pending = t;
+  wake();
+  if (ready(t)) swap(t); else pump();
+  paintTracks();
+}
+function swap(t) {
+  pending = -1;
+  const from = track;
+  if (ac && from !== t) {
+    const at = ac.currentTime + 0.01;
+    layers.forEach((g, i) => {
+      if (!g) return;
+      g.gain.cancelScheduledValues(at);
+      g.gain.setTargetAtTime(0, at, XFADE / 3);
+      try { reels[i].stop(at + XFADE * 3); } catch {}
+    });
+    layers.length = 0; reels.length = 0;
+  }
+  track = t;
+  X.sb_set_track(H, t);
+  if (ac && from !== t) {
+    const at = ac.currentTime + 0.01;
+    for (let i = 0; i < LAYERS_N; i++) if (banks[t][i]) { layer(i, true); layers[i].gain.setValueAtTime(0, at); layers[i].gain.setTargetAtTime(levels[i], at, XFADE / 3); }
+    const dt = 60 / trackBpm(t) * 0.75;
+    for (const d of fx.delays) d.delayTime.setTargetAtTime(dt, at, 0.02);
+  }
+  if (from !== t) sfx(4, 0.5, 0, 1);
+  paintTracks();
+}
+function paintTracks() {
+  const box = $("tracks");
+  if (!box) return;
+  [...box.querySelectorAll("button")].forEach((b, t) => {
+    const on = t === track, busy = pending === t && !ready(t);
+    b.setAttribute("aria-pressed", String(on));
+    b.dataset.loading = busy;
+    b.querySelector("small").textContent = busy ? "loading…" : `${Math.round(trackBpm(t))} BPM`;
+  });
+  box.dataset.track = track;
+}
+function buildTracks() {
+  const box = $("tracks");
+  TRACK_NAMES.forEach((name, t) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = `<span>${name}</span><small></small>`;
+    b.title = `${name} ([ / ] to switch tracks)`;
+    b.addEventListener("click", () => { chooseTrack(t); b.blur(); });
+    box.append(b);
+  });
+  addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || (e.key !== "[" && e.key !== "]")) return;
+    e.preventDefault();
+    chooseTrack((pending >= 0 ? pending : track) + (e.key === "]" ? 1 : -1));
+  });
+  paintTracks();
+}
 function icon() {
   $("sound").dataset.off = muted;
   $("sound").setAttribute("aria-pressed", String(!muted));
@@ -332,7 +442,7 @@ function icon() {
 }
 function layer(i, atOnce) {
   const src = ac.createBufferSource(), g = ac.createGain(), len = sounds[SFX + i].duration;
-  src.buffer = sounds[SFX + i]; src.loop = true; g.gain.value = 0;
+  src.buffer = banks[track][i]; src.loop = true; g.gain.value = 0;
   src.connect(g).connect(music);
   const t = Math.max(loopAt, ac.currentTime + 0.02);
   const up = loopAt + lag - t;
@@ -360,7 +470,7 @@ function spin(on, seconds) {
   }
   layers.forEach((g, i) => { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.015); reels[i].stop(t + 0.12); });
   loopAt = t; lag = seconds / 2;
-  for (let i = 0; i < LAYERS_N; i++) if (sounds[SFX + i]) layer(i, true);
+  for (let i = 0; i < LAYERS_N; i++) if (banks[track][i]) layer(i, true);
 }
 function mix(i) {
   if (layers[i]) layers[i].gain.setTargetAtTime(levels[i], ac.currentTime + (levels[i] ? 0.12 : 0), levels[i] ? 0.18 : 0.06);
@@ -467,6 +577,7 @@ async function main() {
     icon();
   });
   icon();
+  buildTracks();
   document.addEventListener("visibilitychange", () => { roused = false; if (ac) document.hidden ? ac.suspend() : ac.resume(); });
   const step = (now) => {
     const dt = Math.max(0, (now - last) / 1000); last = Math.max(last, now);
@@ -487,7 +598,7 @@ async function main() {
     if (!window.sbTest) requestAnimationFrame(tick);
   };
   $("fps").addEventListener("click", () => { const d = $("more"); d.hidden = !d.hidden; $("fps").setAttribute("aria-expanded", String(!d.hidden)); });
-  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, reels, fallback };
+  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, reels, fallback, banks, synthMs, chooseTrack, get track() { return track; }, get pending() { return pending; } };
   requestAnimationFrame(tick);
 }
 main().catch((e) => { console.error(e); fail("The mixer could not start on this graphics driver."); });

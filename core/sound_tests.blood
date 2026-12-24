@@ -14,10 +14,10 @@ test "every effect is audible, finite and unclipped" {
 }
 
 test "music layers are equal-length loops" {
-    let first = layer(0).len()
+    let first = layer(0, 0).len()
     assert first > 1000
     for id in 1..LAYERS {
-        let l = layer(id)
+        let l = layer(0, id)
         let p = peak(l)
         assert l.len() == first && p > 0.04 && p < 1.0
     }
@@ -35,4 +35,39 @@ test "print atlas, pad names and wood skins bake" {
     assert named > 400
     let s = bake_skin("walnut_dark", 64, 5)
     assert s.albedo.len() == 64 * 64 * 4 && s.normal.len() == 64 * 64 * 4
+}
+
+test "four tracks keep their base tempos" {
+    assert TRACKS == 4
+    assert track_bpm(0) == 92.0 && track_bpm(1) == 118.0 && track_bpm(2) == 78.0 && track_bpm(3) == 132.0
+    assert track_bpm(9) == 92.0
+}
+
+priv fn check_track(track: u32) {
+    let want = layer(0, 0).len().to_f32() * 92.0 / track_bpm(track)
+    let first = layer(track, 0)
+    let got = first.len().to_f32()
+    assert got > want * 0.99 && got < want * 1.01
+    for id in 0..LAYERS {
+        let l = layer(track, id)
+        let p = peak(l)
+        assert l.len() == first.len() && p > 0.04 && p < 1.0
+    }
+}
+
+test "neon drive renders twelve audible, equal-length loops scaled by its tempo" { check_track(1) }
+
+test "velvet dub renders twelve audible, equal-length loops scaled by its tempo" { check_track(2) }
+
+test "circuit break renders twelve audible, equal-length loops scaled by its tempo" { check_track(3) }
+
+test "tracks differ from each other" {
+    for track in 1..TRACKS {
+        let a = layer(0, 6)
+        let b = layer(track, 6)
+        let diff: f32 = 0.0
+        let n = std.num.min(a.len(), b.len())
+        for i in 0..n { diff += (a[i] - b[i]).abs() }
+        assert diff > 1.0
+    }
 }

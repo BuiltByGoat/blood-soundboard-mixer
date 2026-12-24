@@ -109,7 +109,7 @@ pub fn probe(h: u64, kind: u32, i: u32, axis: u32) -> f32 {
 pub fn sound(slot: u32) needs { Page } {
     let first = mixer.SFX_COUNT
     let room = first + mixer.LAYERS
-    let pcm = if slot < first { mixer.effect(slot) } else if slot < room { mixer.layer(slot - first) } else if slot == room { mixer.room() } else { mixer.drive_curve() }
+    let pcm = if slot < first { mixer.effect(slot) } else if slot < room { mixer.layer(0, slot - first) } else if slot == room { mixer.room() } else { mixer.drive_curve() }
     Page.pcm(slot, pcm)
 }
 
@@ -127,4 +127,25 @@ pub fn knob(h: u64, i: u32) -> f32 {
     let v = if i < 14 { w.game.dials[i.to_u64()].at } else { 0.0 }
     std.hot.box_put<World>(h, move w)
     v
+}
+
+/// Base BPM of `track`.
+@export("sb_track_bpm")
+pub fn exported_track_bpm(track: u32) -> f32 { mixer.track_bpm(track) }
+
+/// Points the beat clock at `track` and returns that track's base BPM.
+@export("sb_set_track")
+pub fn set_track(h: u64, track: u32) -> f32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return mixer.BPM }
+    w.game.choose_track(track)
+    let bpm = w.game.bpm()
+    std.hot.box_put<World>(h, move w)
+    bpm
+}
+
+/// Synthesizes pad `id` of `track` and hands it to the page as PCM slot `100 + track * 12 + id`.
+@export("sb_layer")
+pub fn layer(track: u32, id: u32) needs { Page } {
+    let t = if track < mixer.TRACKS { track } else { 0 }
+    Page.pcm(100 + t * mixer.LAYERS + (id % mixer.LAYERS), mixer.layer(t, id % mixer.LAYERS))
 }
