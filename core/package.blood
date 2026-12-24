@@ -1,0 +1,13 @@
+/// `mixer`: the Soundboard Mixer except the browser. Modelling, layout, controls,
+/// pad state, synthesized sound and tests all live here.
+Package {
+    name: "mixer"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "noise", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "materials", source: .Blood }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+        Dep { name: "audio.sfx", source: .Blood, caps: [.Fs] }
+    ]
+}

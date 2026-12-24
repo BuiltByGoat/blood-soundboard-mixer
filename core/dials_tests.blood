@@ -1,0 +1,86 @@
+namespace mixer
+
+priv fn dial_spot(g: Game, i: u64) -> math.Vec2 {
+    g.project(dial_seat(i).transform_point3(math.Vec3.new(0.0, if i < POWER { 0.6 } else { 0.3 }, 0.0)))
+}
+
+priv fn tick_on(mut g: Game, seconds: f32) {
+    for k in 0u32..(seconds * 60.0).to_u32() { g.update(1.0 / 60.0) }
+}
+
+test "every knob stays in 0..1, stops at its ends and resets on a double click" {
+    let g = Game.new(5, true)
+    for i in 0u64..KNOBS {
+        g.turn(i, 4.0)
+        assert g.dials[i].at == 1.0
+        g.turn(i, -8.0)
+        assert g.dials[i].at == 0.0
+        let s = dial_spot(g, i)
+        g.press(s.x, s.y, 0.2)
+        g.lift()
+        g.update(1.0 / 60.0)
+        g.press(s.x, s.y, 0.2)
+        g.lift()
+        assert g.dials[i].at == DIAL_REST[i]
+    }
+}
+
+test "effect switches bypass their knobs" {
+    let g = Game.new(5, true)
+    let rest = rack(g.dials)
+    g.turn(1, 0.6)
+    assert rack(g.dials) != rest
+    g.flip(KNOBS + 1)
+    assert g.dials[KNOBS + 1].at == 0.0
+    assert rack(g.dials)[1] == rest[1]
+}
+
+test "mute and power silence the rack, then bring it back" {
+    let g = Game.new(7, true)
+    let rest = rack(g.dials)
+    assert rest[8] > 0.5
+    g.flip(MUTE)
+    assert rack(g.dials)[8] == 0.0
+    g.flip(MUTE)
+    assert rack(g.dials)[8] == rest[8]
+    g.flip(POWER)
+    assert rack(g.dials)[8] == 0.0
+    assert !g.powered()
+    g.flip(POWER)
+    assert g.powered()
+    assert rack(g.dials)[8] == rest[8]
+}
+
+test "each A/B side keeps its own knobs, switches and pad mix" {
+    let g = Game.new(5, true)
+    g.turn(2, 0.2)
+    g.toggle_pad(0)
+    g.toggle_pad(2)
+    let a_tone = g.dials[2].at
+    assert g.pads[0] && g.pads[2] && g.active_pads() == 2
+    g.flip(SLIDE)
+    assert g.dials[SLIDE].at == 1.0
+    for i in 0u64..SETUP { assert g.dials[i].at == SETUP_B[i] }
+    for i in 0u64..PADS { assert g.pads[i] == PADS_B[i] }
+    g.turn(3, -0.3)
+    g.toggle_pad(1)
+    let b_decay = g.dials[3].at
+    let b_snare = g.pads[1]
+    g.flip(MUTE)
+    g.flip(SLIDE)
+    assert g.dials[2].at == a_tone
+    assert g.pads[0] && g.pads[2] && !g.pads[1]
+    assert g.dials[MUTE].at == 1.0 && g.dials[POWER].at == 1.0
+    g.flip(MUTE)
+    g.flip(SLIDE)
+    assert g.dials[3].at == b_decay
+    assert g.pads[1] == b_snare
+}
+
+test "starting settings leave the music alone and every rack value is finite" {
+    let g = Game.new(1, true)
+    let r = rack(g.dials)
+    assert r[0] == 1.0 && r[3] == 24000.0 && r[4] == 0.0 && r[8] == 1.0
+    assert (r[11] - 1.0).abs() < 0.001
+    for x in r { assert std.f32.is_finite(x) }
+}

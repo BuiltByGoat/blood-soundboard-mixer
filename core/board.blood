@@ -1,0 +1,74 @@
+/// Soundboard pads, the master groove clock, and pad lighting.
+namespace mixer
+
+pub const BPM: f32 = 92.0
+
+pub fn Game.active_pads(g: Game) -> u64 {
+    let n: u64 = 0
+    for on in g.pads { if on { n += 1 } }
+    n
+}
+
+pub fn Game.clear_pads(mut g: Game) {
+    for i in 0u64..PADS { g.pads[i] = false }
+    g.cue(SFX_OFF, 0.7, 0.0, 0.9)
+}
+
+pub fn Game.toggle_pad(mut g: Game, i: u64) {
+    if i >= PADS { return }
+    g.pads[i] = !g.pads[i]
+    g.pad_press[i] = 1.0
+    g.cue(if g.pads[i] { SFX_ON } else { SFX_OFF }, 0.75, pad_x(i), if g.pads[i] { 1.05 } else { 0.92 })
+}
+
+pub fn pad_under(ray: math.Ray, reach: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let score: f32 = 1.15
+    let far = ray.at(160.0)
+    for i in 0u64..PADS {
+        let c = pad_seat(i)
+        let near = math.closest_seg_seg(ray.origin, far, c, c.add(math.Vec3.new(0.0, 0.55, 0.0)))
+        let d = near.point_a.distance(near.point_b) / (1.32 + reach * 0.4)
+        if d < score {
+            score = d
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Beat phase 0..1 and a pulse that peaks on the downbeat.
+pub fn Game.clock_move(mut g: Game, dt: f32) {
+    if g.powered() {
+        let tempo = 0.70 + g.dials[5].at * 0.60
+        g.clock += dt * tempo
+    }
+    let beats = g.clock * BPM / 60.0
+    g.beat = std.f32.fract(beats)
+    let pulse = std.f32.pow(1.0 - g.beat, 3.2)
+    for i in 0u64..PADS {
+        g.pad_press[i] = std.f32.max(0.0, g.pad_press[i] - dt * 6.0)
+        let want: f32 = if g.powered() && g.pads[i] { 0.55 + 0.45 * pulse } else { 0.0 }
+        g.lamp[i] = std.f32.lerp(g.lamp[i], want, std.f32.min(1.0, dt * 10.0))
+        let sink: f32 = if g.pads[i] { 0.12 } else { 0.0 } + g.pad_press[i] * 0.10
+        g.pad_sink[i] = std.f32.lerp(g.pad_sink[i], sink, std.f32.min(1.0, dt * 14.0))
+    }
+}
+
+pub fn pad_frame(i: u64, sink: f32) -> math.Transform {
+    box_frame().mul(math.Transform.from_translation(math.Vec3.new(pad_x(i), BOX_H - sink, pad_z(i))))
+}
+
+/// Master output used by the recessed VU strip. Silent when powered down or muted.
+pub fn Game.master(g: Game) -> f32 {
+    if !g.powered() || g.dials[MUTE].at > 0.5 { return 0.0 }
+    let energy: f32 = 0.0
+    for i in 0u64..PADS { energy += g.lamp[i] }
+    let level = g.dials[4].at
+    std.f32.clamp((0.10 + energy / 5.5) * level * (0.78 + 0.22 * (1.0 - g.beat)), 0.0, 1.0)
+}
+
+pub fn Game.beat_index(g: Game) -> u64 {
+    let beats = g.clock * BPM / 60.0
+    beats.floor().to_u64() % BEAT_COUNT
+}

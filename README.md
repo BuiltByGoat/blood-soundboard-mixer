@@ -1,0 +1,46 @@
+# Blood Soundboard Mixer
+
+![Blood Soundboard Mixer: a walnut-cheeked mixer above a twelve-pad soundboard on a green cutting mat](screenshot.png)
+
+A 12-pad 3D soundboard mixer that runs in the browser, rendered with WebGL and played through Web Audio. It is written in [Blood](https://github.com/anomalyco/blood) (`v0.0.19`) and compiled to one self-contained WebAssembly HTML file, so it runs offline with nothing to install.
+
+A walnut-cheeked mixer sits at the back of a green cutting mat, with the twelve-pad soundboard in front. Each pad toggles a looping layer (kick, snare, hats, percussion, clap, ride, sub bass, arpeggio, chords, lead, vox, FX). The layers run through the mixer's GAIN, DRIVE, TONE, DECAY, LEVEL and TEMPO knobs, plus the A/B, POWER and MUTE switches. CLEAR drops the whole mix.
+
+## Credits
+
+The 3D renderer (soft-shadowed sun, ambient occlusion, multisampled HDR, bloom, temporal reconstruction, tone mapping), the solid-modelling kit, the signed-distance print atlas, the wood skins, the desk props and the mixer hardware models come from [zhabinskiy/blood-patch-six](https://github.com/zhabinskiy/blood-patch-six) (MIT). They are adapted here to the mixer-plus-soundboard layout. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Meshes, wood, metal, labels and every sound are generated when the page loads.
+
+## Quick start
+
+**Play it now:** download `blood-soundboard-mixer.html` from the [latest GitHub Release](https://github.com/BuiltByGoat/blood-soundboard-mixer/releases/latest) and open it in any modern browser.
+
+**Build from source:** Blood 0.0.19, Clang 20+ and `wasm-ld` are required.
+
+```sh
+blood test core --all-reaching
+./build.sh
+```
+
+`./build.sh` writes `dist/index.html`. Open that file directly in a browser, or serve it:
+
+```sh
+python3 -m http.server 8080 --directory dist
+```
+
+## Controls
+
+- Drag a knob vertically to turn it; double-click a knob to reset it.
+- Tap a pad to toggle its layer.
+- CLEAR drops the mix. A/B swaps two remembered setups.
+
+## Layout
+
+- `core/`: state, layout, meshes, synthesis and native tests. These run without a browser.
+- `web/`: the WebGL and Web Audio host, shaders and page template.
+- `build.sh`: builds the wasm32 module and inlines it into `dist/index.html`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

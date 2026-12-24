@@ -1,0 +1,33 @@
+namespace mixer
+
+priv fn check_outward(m: Mesh) -> bool {
+    let good: u64 = 0
+    let bad: u64 = 0
+    for t in 0..m.idx.len() / 3 {
+        let p: Vec<math.Vec3> = []
+        let n = math.Vec3.ZERO
+        for k in 0u64..3 {
+            let at = m.idx[t * 3 + k].to_u64() * FLOATS_PER_VERTEX
+            p.push(math.Vec3.new(m.verts[at], m.verts[at + 1], m.verts[at + 2]))
+            n = n.add(math.Vec3.new(m.verts[at + 3], m.verts[at + 4], m.verts[at + 5]))
+        }
+        let face = p[1].sub(p[0]).cross(p[2].sub(p[0]))
+        if face.length() > 1.0e-7 {
+            if face.dot(n) > 0.0 { good += 1 } else { bad += 1 }
+        }
+    }
+    good > 0 && bad * 4 < good
+}
+
+test "primitives and modelled parts are finite" {
+    let a = Mesh.new()
+    a.lathe([math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(1.0, 2.0), math.Vec2.new(0.0, 2.0)], 16)
+    assert a.idx.len() % 3 == 0 && check_outward(a)
+    for m in [knob(), board(), box_body(), desk(), pad(0)] {
+        assert m.idx.len() % 3 == 0
+        let finite = true
+        for x in m.verts { if !std.f32.is_finite(x) { finite = false } }
+        assert finite
+        assert m.verts.len() / FLOATS_PER_VERTEX > 8
+    }
+}

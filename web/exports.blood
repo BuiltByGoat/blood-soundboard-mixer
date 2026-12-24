@@ -1,0 +1,130 @@
+/// What the page may call. One `World` lives behind the handle `sb_open` returns.
+namespace mixer.web
+
+struct World {
+    game: mixer.Game
+    view: View
+    ready: bool
+    playing: Vec<bool>
+    set: Vec<f32>
+    live: bool
+}
+
+@export("sb_open")
+pub fn open(seed: u32, calm: u32) -> u64 needs { Gl } {
+    let w = World {
+        game: mixer.Game.new(seed, calm != 0), view: View.new(), ready: false
+        playing: Vec.filled(mixer.PADS, false), set: [], live: true
+    }
+    std.hot.box_new<World>(move w)
+}
+
+@export("sb_bake")
+pub fn bake(h: u64, piece: u32) -> u32 needs { Gl } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    w.view.bake(piece)
+    let left: u32 = 2 - std.num.min(piece, 2)
+    w.ready = left == 0
+    std.hot.box_put<World>(h, move w)
+    left
+}
+
+@export("sb_resize")
+pub fn resize(h: u64, width: u32, height: u32, screen_w: u32, screen_h: u32) needs { Gl } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.view.resize(std.num.max(width, 2), std.num.max(height, 2), std.num.max(screen_w, 2), std.num.max(screen_h, 2))
+    w.game.resize(width.to_f32() / std.num.max(height, 1).to_f32())
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("sb_pointer")
+pub fn pointer(h: u64, kind: u32, x: f32, y: f32, reach: f32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    match kind {
+        0 => w.game.point(x, y)
+        1 => w.game.press(x, y, reach)
+        2 => w.game.lift()
+        _ => w.game.cancel()
+    }
+    std.hot.box_put<World>(h, move w)
+}
+
+@export("sb_frame")
+pub fn frame(h: u64, dt: f32, draw: u32) -> u32 needs { Gl, Page } {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    w.game.update(dt)
+    for c in w.game.cues { Page.sfx(c.sfx, c.gain, c.pan, c.rate) }
+    w.game.cues.clear()
+    for i in 0u64..mixer.PADS {
+        let on = w.game.pads[i]
+        if on != w.playing[i] {
+            w.playing[i] = on
+            Page.layer(i.to_u32(), if on { 1.0 } else { 0.0 })
+        }
+    }
+    if w.game.powered() != w.live {
+        w.live = w.game.powered()
+        Page.spin(if w.live { 1 } else { 0 }, if w.live { mixer.START_TIME } else { mixer.STOP_TIME })
+    }
+    let set = mixer.rack(w.game.dials)
+    if set != w.set {
+        Page.rack(set)
+        Page.tempo(set[11])
+        w.set = move set
+    }
+    let dial: Option<u64> = if w.game.turning is .Some(i) { .Some(i) } else { w.game.hover_dial }
+    if dial is .Some(i) {
+        Page.dial(i.to_i32(), w.game.dials[i].at, 1)
+    } else {
+        Page.dial(-1, 0.0, 0)
+    }
+    Page.quiet(w.game.quiet())
+    let focus: i32 = if w.game.hover_pad is .Some(i) { i.to_i32() } else { -1 }
+    let cursor: u32 = if w.game.turning is .Some(_) { 2 } else if w.game.hover_dial is .Some(_) || w.game.hover_pad is .Some(_) { 1 } else { 0 }
+    Page.status(w.game.active_pads().to_u32(), w.game.quiet(), w.game.clock, focus, cursor)
+    let drew: u32 = 0
+    if draw != 0 && w.ready {
+        drew = w.view.frame(w.game)
+    }
+    std.hot.box_put<World>(h, move w)
+    drew
+}
+
+@export("sb_probe")
+pub fn probe(h: u64, kind: u32, i: u32, axis: u32) -> f32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0.0 }
+    let p = if kind == 0 {
+        mixer.pad_seat((i % 12).to_u64())
+    } else if kind == 1 {
+        mixer.dial_seat((i % 14).to_u64()).transform_point3(math.Vec3.new(0.0, 0.6, 0.0))
+    } else {
+        mixer.clear_seat()
+    }
+    let s = w.game.project(p)
+    std.hot.box_put<World>(h, move w)
+    if axis == 0 { s.x } else { s.y }
+}
+
+@export("sb_sound")
+pub fn sound(slot: u32) needs { Page } {
+    let first = mixer.SFX_COUNT
+    let room = first + mixer.LAYERS
+    let pcm = if slot < first { mixer.effect(slot) } else if slot < room { mixer.layer(slot - first) } else if slot == room { mixer.room() } else { mixer.drive_curve() }
+    Page.pcm(slot, pcm)
+}
+
+@export("sb_pads")
+pub fn pads(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.game.active_pads().to_u32()
+    std.hot.box_put<World>(h, move w)
+    n
+}
+
+@export("sb_knob")
+pub fn knob(h: u64, i: u32) -> f32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0.0 }
+    let v = if i < 14 { w.game.dials[i.to_u64()].at } else { 0.0 }
+    std.hot.box_put<World>(h, move w)
+    v
+}

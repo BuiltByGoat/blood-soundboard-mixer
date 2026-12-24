@@ -1,0 +1,98 @@
+/// Where everything sits. One unit is about a centimetre: x right, y up, z toward the player.
+/// The desk, mat and mixer board keep the proportions of zhabinskiy/blood-patch-six (MIT).
+namespace mixer
+
+pub const PADS: u64 = 12
+pub const PAD_COLS: u64 = 6
+pub const PAD_ROWS: u64 = 2
+
+/// Pad hues, left to right, top row then bottom row.
+pub const HUES: [u32; 12] = [
+    0xd3202c, 0xf0741c, 0xf2bd1d, 0x1f9a4c, 0x2bb8c9, 0x1d62cf,
+    0x7d33b8, 0xc43d8a, 0x2f8f7a, 0xd4a017, 0xe07a9a, 0x6f86c9,
+]
+
+pub const PAD_NAMES: [str; 12] = [
+    "KICK", "SNARE", "HATS", "PERC", "CLAP", "RIDE",
+    "SUB BASS", "ARP", "CHORDS", "LEAD", "VOX", "FX",
+]
+
+pub const MAT_HX: f32 = 21.5
+pub const MAT_HZ: f32 = 14.6
+
+// The mixer board: a wedge between two walnut cheeks, at the back of the desk.
+pub const BOARD_Z: f32 = -7.0
+pub const BOARD_HX: f32 = 9.3
+pub const BOARD_HZ: f32 = 5.4
+/// Front edge of the board in its own z: the brushed slope is cut short past the control plate.
+pub const BOARD_LIP: f32 = 2.5
+pub const BOARD_FRONT: f32 = 1.75
+pub const BOARD_BACK: f32 = 4.1
+/// Seven columns: six knobs, then power and mute.
+pub const BOARD_PITCH: f32 = 2.3
+pub const BOARD_COLS: u64 = 7
+
+// The soundboard: a powder-coated box with twelve pads, in front.
+pub const BOX_Z: f32 = 5.6
+pub const BOX_HX: f32 = 10.6
+pub const BOX_HZ: f32 = 4.55
+pub const BOX_H: f32 = 1.55
+pub const PAD_PITCH_X: f32 = 3.12
+pub const PAD_PITCH_Z: f32 = 3.05
+pub const PAD_HX: f32 = 1.30
+pub const PAD_HZ: f32 = 1.12
+/// Centre of the top row of pads, in the box's own z.
+pub const PAD_ROW0_Z: f32 = -0.95
+pub const BEAT_COUNT: u64 = 8
+
+// Kept so the plug modelling inherited from patch-six still compiles; nothing places plugs.
+pub const PLUG_SHOULDER: f32 = 2.72
+pub const PLUG_TAIL: f32 = 5.6
+
+pub fn column(i: u64, pitch: f32, count: u64) -> f32 {
+    (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * pitch
+}
+
+/// Column of the mixer board, 0..6.
+pub fn board_col(i: u64) -> f32 { column(i, BOARD_PITCH, BOARD_COLS) }
+
+pub fn pad_x(i: u64) -> f32 { column(i % PAD_COLS, PAD_PITCH_X, PAD_COLS) }
+pub fn pad_z(i: u64) -> f32 {
+    let row = i / PAD_COLS
+    PAD_ROW0_Z + row.to_f32() * PAD_PITCH_Z
+}
+
+/// Sloping panel frame: x right, y out of the panel, z down the slope.
+pub fn panel_frame() -> math.Transform {
+    let drop = BOARD_BACK - BOARD_FRONT
+    let tilt = std.f32.atan2(drop, BOARD_HZ * 2.0)
+    math.Transform.from_rotation_translation(
+        math.Quat.from_rotation_x(tilt),
+        math.Vec3.new(0.0, (BOARD_FRONT + BOARD_BACK) * 0.5, BOARD_Z),
+    )
+}
+
+pub fn box_frame() -> math.Transform {
+    math.Transform.from_translation(math.Vec3.new(0.0, 0.0, BOX_Z))
+}
+
+/// Centre of pad `i` on the lid, at rest.
+pub fn pad_seat(i: u64) -> math.Vec3 {
+    box_frame().transform_point3(math.Vec3.new(pad_x(i), BOX_H + 0.30, pad_z(i)))
+}
+
+pub fn clear_seat() -> math.Vec3 {
+    box_frame().transform_point3(math.Vec3.new(BOX_HX - 1.25, BOX_H + 0.18, -BOX_HZ + 0.72))
+}
+
+/// True when every pad, including its rubber body, sits inside the soundboard bezel.
+pub fn pads_inside_bezel() -> bool {
+    let ok = true
+    for i in 0u64..PADS {
+        let x = pad_x(i).abs() + PAD_HX + 0.10
+        let z0 = pad_z(i) - PAD_HZ - 0.10
+        let z1 = pad_z(i) + PAD_HZ + 0.10
+        if x > BOX_HX - 0.5 || z0 < -BOX_HZ + 0.3 || z1 > BOX_HZ - 0.4 { ok = false }
+    }
+    ok
+}

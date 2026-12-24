@@ -1,0 +1,39 @@
+namespace mixer
+
+test "twelve pads sit in a two by six grid on the soundboard" {
+    assert PADS == 12
+    assert PAD_COLS == 6 && PAD_ROWS == 2
+    let left = pad_seat(0)
+    let right = pad_seat(5)
+    let below = pad_seat(6)
+    assert left.x < 0.0 && right.x > 0.0
+    assert (left.z - below.z).abs() > 1.5
+    assert left.y > BOX_H
+    for i in 0u64..PADS {
+        let p = pad_seat(i)
+        assert p.x.abs() < BOX_HX && (p.z - BOX_Z).abs() < BOX_HZ
+        assert std.f32.is_finite(p.x) && std.f32.is_finite(p.y) && std.f32.is_finite(p.z)
+    }
+}
+
+test "every pad body stays inside the soundboard bezel" {
+    assert pads_inside_bezel()
+}
+
+test "mixer knobs occupy six columns and CLEAR sits on the soundboard" {
+    assert KNOBS == 6 && DIALS == 14
+    let a = dial_seat(0).transform_point3(math.Vec3.ZERO)
+    let b = dial_seat(5).transform_point3(math.Vec3.ZERO)
+    assert a.x < b.x
+    let power = dial_seat(POWER).transform_point3(math.Vec3.ZERO)
+    let tempo = dial_seat(5).transform_point3(math.Vec3.ZERO)
+    assert power.x > tempo.x + 2.0
+    let c = clear_seat()
+    assert c.z > 0.0 && c.x > 0.0
+}
+
+test "the mixer board sits behind the soundboard" {
+    assert BOARD_Z + BOARD_HZ < BOX_Z - BOX_HZ
+    assert BOX_Z + BOX_HZ < MAT_HZ
+    assert BOARD_HX + 0.72 < MAT_HX && BOX_HX < MAT_HX
+}

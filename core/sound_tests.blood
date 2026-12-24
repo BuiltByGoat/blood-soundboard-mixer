@@ -1,0 +1,38 @@
+namespace mixer
+
+priv fn peak(xs: Vec<f32>) -> f32 {
+    let top: f32 = 0.0
+    for x in xs { if !std.f32.is_finite(x) { return 99.0 }; top = std.f32.max(top, x.abs()) }
+    top
+}
+
+test "every effect is audible, finite and unclipped" {
+    for id in 0..SFX_COUNT {
+        let p = peak(effect(id))
+        assert p > 0.02 && p < 1.0
+    }
+}
+
+test "music layers are equal-length loops" {
+    let first = layer(0).len()
+    assert first > 1000
+    for id in 1..LAYERS {
+        let l = layer(id)
+        let p = peak(l)
+        assert l.len() == first && p > 0.04 && p < 1.0
+    }
+}
+
+test "print atlas, pad names and wood skins bake" {
+    let a = bake_atlas(false)
+    assert a.px.len() == (ATLAS * ATLAS).to_u64()
+    let lit: u64 = 0
+    for x in a.px { if x > 128 { lit += 1 } }
+    assert lit > 400
+    let n = bake_pads()
+    let named: u64 = 0
+    for x in n.px { if x > 128 { named += 1 } }
+    assert named > 400
+    let s = bake_skin("walnut_dark", 64, 5)
+    assert s.albedo.len() == 64 * 64 * 4 && s.normal.len() == 64 * 64 * 4
+}

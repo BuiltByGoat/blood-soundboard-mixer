@@ -1,0 +1,13 @@
+/// `mixer.web`: WebAssembly surface. GL and page imports, shaders, frame loop, exports.
+Package {
+    name: "mixer.web"
+    deps: [
+        Dep { name: "mixer", caps: [.Fs] }
+        Dep { name: "math", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["sb_*", "gl_*", "host_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

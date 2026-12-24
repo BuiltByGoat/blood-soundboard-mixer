@@ -1,0 +1,174 @@
+/// Pointer, camera and the live mixer/soundboard state.
+namespace mixer
+
+@derive(Copy)
+pub struct Cue { pub sfx: u32, pub gain: f32, pub pan: f32, pub rate: f32 }
+
+pub struct Game {
+    pub dials: Vec<Dial>
+    pub hover_dial: Option<u64>
+    pub turning: Option<u64>
+    gripped: bool
+    stored: Vec<f32>
+    stored_pads: Vec<bool>
+    recall_t: f32
+    pub pressed: Option<u64>
+    tapped: Option<u64>
+    tapped_t: f32
+    pub pads: Vec<bool>
+    pub lamp: Vec<f32>
+    pub pad_press: Vec<f32>
+    pub pad_sink: Vec<f32>
+    pub hover_pad: Option<u64>
+    pub cues: Vec<Cue>
+    pub time: f32
+    pub clock: f32
+    pub beat: f32
+    pub calm: bool
+    dist: f32
+    pitch: f32
+    aspect: f32
+    ray: math.Ray
+    down: bool
+    down_x: f32
+    down_y: f32
+    mx: f32
+    my: f32
+    travel: f32
+}
+
+priv const FOV: f32 = 0.50
+
+pub fn Game.new(seed: u32, calm: bool) -> Game {
+    let g = Game {
+        dials: Vec.from_fn(DIALS) { i => Dial.new(i) }
+        hover_dial: .None, turning: .None, gripped: false
+        stored: Vec.from_fn(SETUP) { i => SETUP_B[i] }
+        stored_pads: Vec.from_fn(PADS) { i => PADS_B[i] }
+        recall_t: 99.0, pressed: .None, tapped: .None, tapped_t: -9.0
+        pads: Vec.filled(PADS, false)
+        lamp: Vec.filled(PADS, 0.0)
+        pad_press: Vec.filled(PADS, 0.0)
+        pad_sink: Vec.filled(PADS, 0.0)
+        hover_pad: .None
+        cues: []
+        time: 0.0, clock: 0.0, beat: 0.0, calm
+        dist: 62.0, pitch: 0.97, aspect: 1.33
+        ray: math.Ray.new(math.Vec3.new(0.0, 50.0, 0.0), math.Vec3.NEG_Y)
+        down: false, down_x: 0.0, down_y: 0.0, mx: 0.0, my: 0.0, travel: 0.0
+    }
+    let _ = seed
+    g.resize(1.333)
+    move g
+}
+
+pub fn Game.cue(mut g: Game, sfx: u32, gain: f32, x: f32, rate: f32) {
+    g.cues.push(Cue { sfx, gain, pan: std.f32.clamp(x / 12.0, -1.0, 1.0), rate })
+}
+
+priv fn eye_at(dist: f32, pitch: f32) -> (math.Vec3, math.Vec3) {
+    let look = math.Vec3.new(0.0, 1.05, 0.35)
+    let (sp, cp) = std.f32.sin_cos(pitch)
+    (look.add(math.Vec3.new(0.0, sp, cp).scale(dist)), look)
+}
+
+priv fn view_of(dist: f32, pitch: f32, aspect: f32) -> math.Mat4 {
+    let (eye, look) = eye_at(dist, pitch)
+    math.Mat4.perspective_rh_no(FOV, aspect, 8.0, 260.0).mul(math.Mat4.look_at_rh(eye, look, math.Vec3.Y))
+}
+
+pub fn Game.resize(mut g: Game, aspect: f32) {
+    g.aspect = std.f32.clamp(aspect, 0.3, 4.0)
+    let tall = std.f32.smoothstep(1.15, 0.6, g.aspect)
+    g.pitch = std.f32.lerp(0.93, 1.12, tall)
+    let crop = 1.4 * tall
+    let lo: f32 = 18.0
+    let hi: f32 = 160.0
+    for k in 0u32..24 {
+        let mid = (lo + hi) * 0.5
+        let m = view_of(mid, g.pitch, g.aspect)
+        let fits = true
+        for x in [-16.5 + crop, 17.5 - crop] {
+            for z in [-14.2f32, 12.6] {
+                for y in [0.0f32, 3.8] {
+                    let c = m.mul_vec4(math.Vec4.new(x, y, z, 1.0))
+                    if c.x.abs() > c.w * 0.98 || c.y.abs() > c.w * 0.98 { fits = false }
+                }
+            }
+        }
+        if fits { hi = mid } else { lo = mid }
+    }
+    g.dist = hi
+}
+
+pub fn Game.focus(g: Game) -> f32 { g.dist - 1.0 }
+pub fn Game.eye(g: Game) -> math.Vec3 { eye_at(g.dist, g.pitch).0 }
+pub fn Game.view(g: Game) -> math.Mat4 { view_of(g.dist, g.pitch, g.aspect) }
+
+priv fn Game.ray_at(g: Game, x: f32, y: f32) -> math.Ray {
+    let inv = g.view().try_inverse() ?? math.Mat4.IDENTITY
+    let a = inv.mul_vec4(math.Vec4.new(x, y, -1.0, 1.0))
+    let b = inv.mul_vec4(math.Vec4.new(x, y, 1.0, 1.0))
+    let p = a.truncate().scale(1.0 / a.w)
+    let q = b.truncate().scale(1.0 / b.w)
+    math.Ray.new(p, q.sub(p).normalize_or_zero())
+}
+
+pub fn Game.project(g: Game, p: math.Vec3) -> math.Vec2 {
+    let c = g.view().mul_vec4(p.extend(1.0))
+    math.Vec2.new(c.x / c.w, c.y / c.w)
+}
+
+pub fn Game.point(mut g: Game, x: f32, y: f32) {
+    if g.down {
+        let d = math.Vec2.new((x - g.down_x) * g.aspect, y - g.down_y).length()
+        g.travel = std.f32.max(g.travel, d)
+        g.dial_drag(x - g.mx, y - g.my)
+    }
+    g.mx = x
+    g.my = y
+    g.ray = g.ray_at(x, y)
+}
+
+pub fn Game.press(mut g: Game, x: f32, y: f32, reach: f32) {
+    g.down = true
+    g.down_x = x
+    g.down_y = y
+    g.travel = 0.0
+    g.point(x, y)
+    if dial_under(g.ray, reach) is .Some(i) {
+        g.dial_press(i)
+        return
+    }
+    if pad_under(g.ray, reach) is .Some(i) {
+        g.toggle_pad(i)
+    }
+}
+
+pub fn Game.lift(mut g: Game) {
+    g.down = false
+    g.dial_release()
+}
+
+pub fn Game.cancel(mut g: Game) {
+    g.down = false
+    g.turning = .None
+    g.pressed = .None
+}
+
+pub fn Game.update(mut g: Game, dt: f32) {
+    let step = std.f32.clamp(dt, 0.0, 0.05)
+    g.time += step
+    g.dials_move(step)
+    g.clock_move(step)
+    g.hover_pad = if !g.down && !(dial_under(g.ray, 0.0) is .Some(_)) { pad_under(g.ray, 0.0) } else { .None }
+}
+
+pub fn Game.quiet(g: Game) -> u32 {
+    if !g.powered() { 2 } else if g.dials[MUTE].at > 0.5 { 1 } else { 0 }
+}
+
+pub fn hue_rgb(i: u64) -> math.Vec3 {
+    let c = paint(HUES[i], 0.0, 0.0, 0.0)
+    math.Vec3.new(c.r, c.g, c.b)
+}

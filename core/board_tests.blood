@@ -1,0 +1,43 @@
+namespace mixer
+
+priv fn pad_spot(g: Game, i: u64) -> math.Vec2 { g.project(pad_seat(i)) }
+
+test "clicking a pad toggles it on and off" {
+    let g = Game.new(3, true)
+    assert g.active_pads() == 0
+    let s = pad_spot(g, 0)
+    g.press(s.x, s.y, 0.25)
+    g.lift()
+    assert g.pads[0]
+    assert g.active_pads() == 1
+    g.press(s.x, s.y, 0.25)
+    g.lift()
+    assert !g.pads[0]
+    assert g.active_pads() == 0
+}
+
+test "CLEAR drops every active layer" {
+    let g = Game.new(3, true)
+    g.toggle_pad(0)
+    g.toggle_pad(4)
+    g.toggle_pad(11)
+    assert g.active_pads() == 3
+    g.clear_pads()
+    assert g.active_pads() == 0
+    for on in g.pads { assert !on }
+}
+
+test "the groove clock advances only while powered and lamps follow active pads" {
+    let g = Game.new(2, true)
+    g.toggle_pad(0)
+    for k in 0u32..30 { g.update(1.0 / 60.0) }
+    assert g.clock > 0.4
+    assert g.lamp[0] > 0.2
+    assert g.lamp[1] < 0.05
+    g.flip(POWER)
+    let held = g.clock
+    for k in 0u32..30 { g.update(1.0 / 60.0) }
+    assert (g.clock - held).abs() < 0.001
+    for k in 0u32..40 { g.update(1.0 / 60.0) }
+    assert g.lamp[0] < 0.08
+}
