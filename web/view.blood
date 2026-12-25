@@ -17,6 +17,10 @@ priv struct Shapes {
     slider: u32
     clear: u32
     pads: Vec<u32>
+    rig: u32
+    plugs: Vec<u32>
+    leds: Vec<u32>
+    cords: u32
 }
 
 pub struct View {
@@ -37,6 +41,10 @@ pub struct View {
     still: u32
     fresh: bool
     tick: u32
+    cord: u32
+    cord_depth: u32
+    curve: u32
+    rows: Vec<f32>
     /// Last frame's visible state, to tell motion from a still picture.
     seen: Vec<f32>
     ldr: u32
@@ -74,7 +82,13 @@ priv fn upload(m: mixer.Mesh, plain: bool) -> u32 needs { Gl } {
 priv fn shapes(plain: bool) -> Shapes needs { Gl } {
     let pads: Vec<u32> = []
     for i in 0u64..mixer.PADS { pads.push(upload(mixer.pad(i), plain)) }
+    let plugs: Vec<u32> = []
+    for h in mixer.CABLE_HUES { plugs.push(upload(mixer.plug(h), plain)) }
+    let leds: Vec<u32> = []
+    for j in mixer.FX_FIRST..mixer.JACKS { leds.push(upload(mixer.led(j), plain)) }
+    let (cv, ci) = if plain { cord_mesh(3, 8) } else { cord_mesh(1, 18) }
     Shapes {
+        rig: upload(mixer.rig(), plain), plugs, leds, cords: Gl.mesh(cv, ci, 1)
         board: upload(mixer.board(), plain), box_: upload(mixer.box_body(), plain), desk: upload(mixer.desk(), plain)
         knob: upload(mixer.knob(), plain), lever: upload(mixer.lever(), plain), rocker: upload(mixer.rocker(), plain)
         button: upload(mixer.button(), plain), slider: upload(mixer.slider(), plain), clear: upload(mixer.clear_button(), plain)
@@ -85,6 +99,7 @@ priv fn shapes(plain: bool) -> Shapes needs { Gl } {
 pub fn View.new() -> View needs { Gl } {
     View {
         scene: build(SCENE_VS, SCENE_FS), scene_depth: build(SCENE_VS, DEPTH_FS)
+        cord: build(CORD_VS, CORD_FS), cord_depth: build(CORD_VS, DEPTH_FS), curve: 0, rows: []
         ao: build(FULL_VS, AO_FS), blur: build(FULL_VS, BLUR_FS)
         down: build(FULL_VS, DOWN_FS), up: build(FULL_VS, UP_FS), last: build(FULL_VS, FINAL_FS), time: build(FULL_VS, TIME_FS), out: build(FULL_VS, OUT_FS)
         past: [], old: 0, prev: math.Mat4.IDENTITY, still: 0, fresh: true, tick: 0, seen: [], ldr: 0, screen_w: 0, screen_h: 0
@@ -204,6 +219,29 @@ priv fn View.solids(v: View, g: mixer.Game, colour: bool) needs { Gl } {
         set("uModel", 16, flat(mixer.pad_frame(i, g.pad_sink[i]).to_mat4()))
         Gl.draw(s.pads[i], 1)
     }
+    for e in 0u64..mixer.CABLES * 2 {
+        if colour { set("uMove", 1, [g.patch.stir[e / 2]]) }
+        let turn = math.Quat.from_rotation_arc(math.Vec3.Y, g.patch.up[e])
+        set("uModel", 16, flat(math.Mat4.from_scale_rotation_translation(math.Vec3.splat(mixer.PLUG_SCALE), turn, g.patch.tip[e])))
+        if colour {
+            let hot = if g.patch.hover_end is .Some(h) && h == e { 0.8f32 } else { 0.0 }
+            set("uWarm", 1, [hot])
+        }
+        Gl.draw(s.plugs[e / 2], 1)
+    }
+    set("uModel", 16, flat(math.Mat4.IDENTITY))
+    if colour {
+        set("uWarm", 1, [0.0f32])
+        set("uMove", 1, [0.0f32])
+    }
+    Gl.draw(s.rig, 1)
+    for n in 0u64..mixer.FX_COUNT {
+        if colour {
+            let lit = g.powered() && g.patch.fed(mixer.FX_FIRST + n)
+            set("uLit", 1, [if lit { 0.75f32 + 0.25 * (1.0 - g.beat) } else { 0.0 }])
+        }
+        Gl.draw(s.leds[n], 1)
+    }
     // The desk fills the screen, so it goes last and is shaded only where it shows.
     if colour {
         set("uWarm", 1, [0.0f32])
@@ -217,6 +255,10 @@ priv fn View.silhouettes(v: View, g: mixer.Game, eye: math.Mat4) needs { Gl } {
     Gl.use_program(v.scene_depth)
     set("uVP", 16, flat(eye))
     v.solids(g, false)
+    Gl.use_program(v.cord_depth)
+    set("uVP", 16, flat(eye))
+    tex("uCurve", 0, v.curve)
+    Gl.draw(v.plain.cords, mixer.CABLES.to_u32())
 }
 
 /// Low-discrepancy sequence for the sub-pixel offsets.
@@ -241,6 +283,10 @@ priv fn visible(g: mixer.Game) -> Vec<f32> {
     for d in g.dials { out.push(d.shown.x); out.push(d.warm.x) }
     for i in 0u64..mixer.PADS { out.push(g.pad_sink[i]); out.push(if g.pads[i] { 1.0f32 } else { 0.0 }) }
     out.push(g.focus())
+    for e in 0u64..mixer.CABLES * 2 { for x in [g.patch.tip[e].x, g.patch.tip[e].y, g.patch.tip[e].z] { out.push(x) } }
+    for i in 0u64..mixer.CABLES { out.push(g.patch.stir[i]) }
+    out.push(g.patch.state().to_f32())
+    out.push(if g.patch.hover_end is .Some(e) { e.to_f32() } else { -1.0 })
     move out
 }
 
@@ -281,6 +327,8 @@ pub fn View.frame(mut v: View, g: mixer.Game) -> u32 needs { Gl } {
     let eye3 = [eye.x, eye.y, eye.z]
 
     Gl.state(true, false)
+    mixer.sweep(g.patch, mut v.rows)
+    v.curve = Gl.table(v.curve, mixer.RINGS, mixer.CABLES.to_u32() * 3, v.rows)
     if moved || pulsing || v.shadow_stale {
         Gl.into(v.shadow, true)
         v.silhouettes(g, sun_vp)
@@ -342,6 +390,31 @@ pub fn View.frame(mut v: View, g: mixer.Game) -> u32 needs { Gl } {
     set("uLamp", 1, [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, lamps_[0], lamps_[1]])
     set("uMeter", 3, [lamps_[2], lamps_[3], lamps_[4]])
     v.solids(g, true)
+    Gl.use_program(v.cord)
+    set("uVP", 16, flat(vp))
+    set("uEye", 3, eye3)
+    set("uSun", 3, [sun.x, sun.y, sun.z])
+    set("uPx", 2, [1.0 / v.w.to_f32(), 1.0 / v.h.to_f32()])
+    set("uFine", 1, [std.f32.min(v.w.to_f32() / v.screen_w.to_f32(), 1.0)])
+    let dyes: Vec<f32> = []
+    let hot: Vec<f32> = Vec.filled(6, 0.0)
+    let stir: Vec<f32> = Vec.filled(6, 0.0)
+    for i in 0u64..6 {
+        let c = mixer.paint(mixer.CABLE_HUES[i % mixer.CABLES], 0.0, 0.0, 0.0)
+        for x in [c.r, c.g, c.b] { dyes.push(x) }
+    }
+    for i in 0u64..mixer.CABLES {
+        stir[i] = g.patch.stir[i]
+        let near = if g.patch.held is .Some(e) { e / 2 == i } else if g.patch.hover_end is .Some(e) { e / 2 == i } else { false }
+        if near { hot[i] = 0.5 }
+    }
+    set("uHue", 3, dyes)
+    set("uHot", 1, hot)
+    set("uStir", 1, stir)
+    tex("uAO", 1, v.ao_b)
+    tex("uHalf", 7, v.depth)
+    tex("uCurve", 0, v.curve)
+    Gl.draw(v.fine.cords, mixer.CABLES.to_u32())
     Gl.resolve(v.msaa, v.hdr)
 
     Gl.state(false, false)
@@ -409,4 +482,25 @@ pub fn View.frame(mut v: View, g: mixer.Game) -> u32 needs { Gl } {
     tex("uTex", 0, v.past[next])
     Gl.full()
     1
+}
+
+/// Cord surface grid, swept in the vertex shader along curves uploaded each frame (blood-patch-six, MIT).
+priv fn cord_mesh(skip: u32, sides: u32) -> (Vec<f32>, Vec<u32>) {
+    let verts: Vec<f32> = []
+    let idx: Vec<u32> = []
+    let rings = (mixer.RINGS - 1) / skip + 1
+    for k in 0..rings {
+        for s in 0..=sides {
+            verts.push((k * skip).to_f32())
+            verts.push(s.to_f32() / sides.to_f32())
+        }
+    }
+    let row = sides + 1
+    for k in 0..rings - 1 {
+        for s in 0..sides {
+            let a = k * row + s
+            for v in [a, a + row, a + 1, a + 1, a + row, a + row + 1] { idx.push(v) }
+        }
+    }
+    (verts, idx)
 }

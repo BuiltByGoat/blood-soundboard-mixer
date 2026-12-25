@@ -1,0 +1,96 @@
+/// The patch rails, the two effect boxes, their jacks and silkscreen.
+namespace mixer
+
+/// Silkscreen lettering built from the atlas stroke font as thin flat quads on a deck.
+priv fn Mesh.silk(mut m: Mesh, s: str, cx: f32, y: f32, cz: f32, h: f32) {
+    let bytes = std.bytes.of_str(s)
+    let step = h * 0.86
+    let x0 = cx - (bytes.len().to_f32() * step - h * 0.2) * 0.5
+    let unit = h / 6.0
+    m.ink = paint(0xf1ead6, 0.8, 0.0, PLAIN)
+    for i in 0u64..bytes.len() {
+        let g = std.bytes.of_str(glyph(bytes[i]))
+        let left = x0 + i.to_f32() * step
+        let k: u64 = 0
+        let prev: Option<math.Vec2> = .None
+        while k < g.len() {
+            if g[k] == ' ' {
+                prev = .None
+                k += 1
+                continue
+            }
+            let p = v2(left + (g[k] - '0').to_f32() * unit, cz + h * 0.5 - (g[k + 1] - '0').to_f32() * unit)
+            if prev is .Some(a) { m.stroke_flat(a, p, y, h * 0.075) }
+            prev = .Some(p)
+            k += 2
+        }
+    }
+}
+
+priv fn Mesh.stroke_flat(mut m: Mesh, a: math.Vec2, b: math.Vec2, y: f32, w: f32) {
+    let d = b.sub(a).normalize_or_zero()
+    let s = v2(-d.y * w, d.x * w)
+    let a = v2(a.x - d.x * w, a.y - d.y * w)
+    let b = v2(b.x + d.x * w, b.y + d.y * w)
+    let q0 = m.vert(v3(a.x + s.x, y, a.y + s.y), math.Vec3.Y, 0.0, 0.0)
+    let q1 = m.vert(v3(b.x + s.x, y, b.y + s.y), math.Vec3.Y, 0.0, 0.0)
+    let q2 = m.vert(v3(b.x - s.x, y, b.y - s.y), math.Vec3.Y, 0.0, 0.0)
+    let q3 = m.vert(v3(a.x - s.x, y, a.y - s.y), math.Vec3.Y, 0.0, 0.0)
+    m.quad(q0, q1, q2, q3)
+}
+
+priv fn Mesh.deck(mut m: Mesh, x: f32, z: f32, hx: f32, hz: f32, h: f32, hue: u32) {
+    m.ink = paint(hue, 0.55, 0.0, POWDER)
+    m.placed(shift(x, 0.0, z)) { mut m =>
+        m.slab(hx, hz, 0.35, [v2(0.08, 0.03), v2(0.0, 0.14), v2(0.0, h - 0.18), v2(0.05, h - 0.07), v2(0.16, h)])
+        m.slab(hx - 0.16, hz - 0.16, 0.22, [v2(0.0, h - 0.015), v2(0.0, h)])
+    }
+}
+
+priv fn Mesh.socket(mut m: Mesh, j: u64) {
+    let top = jack_top(j)
+    let deck = top.y - 0.42 * JACK_SCALE
+    m.ink = paint(JACK_HUES[j], 0.4, 0.0, PLAIN)
+    m.placed(shift(top.x, deck, top.z)) { mut m => m.lathe([v2(0.93, 0.0), v2(0.92, 0.05), v2(0.80, 0.06), v2(0.74, 0.02)], 40) }
+    m.placed(math.Transform.from_scale_rotation_translation(math.Vec3.splat(JACK_SCALE), math.Quat.IDENTITY, v3(top.x, deck + 0.01, top.z))) { mut m => m.jack(0.42, 0.24) }
+}
+
+pub fn rig() -> Mesh {
+    let m = Mesh.new()
+    m.deck(RAIL_X, SOUND_RAIL_Z, RAIL_HX, RAIL_HZ, RAIL_H, 0x2b2d31)
+    m.deck(RAIL_X, MIX_RAIL_Z, RAIL_HX, RAIL_HZ, RAIL_H, 0x2b2d31)
+    m.deck(-UNIT_X, UNIT_Z, UNIT_HX, UNIT_HZ, UNIT_H, 0x5a2b1e)
+    m.deck(UNIT_X, UNIT_Z, UNIT_HX, UNIT_HZ, UNIT_H, 0x1d2f55)
+    for j in 0u64..JACKS { m.socket(j) }
+    for j in 0u64..6 {
+        let p = jack_top(j)
+        m.silk(JACK_NAMES[j], p.x + 2.9, RAIL_H + 0.006, p.z, 0.42)
+    }
+    for j in 6u64..JACKS {
+        let p = jack_top(j)
+        let x: f32 = if p.x < 0.0 { -UNIT_X - 0.2 } else { UNIT_X + 0.2 }
+        m.silk(JACK_NAMES[j], x, UNIT_H + 0.006, p.z, 0.46)
+    }
+    m.silk("TAPE + CRUSH", -UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.42)
+    m.silk("SUB + SPACE", UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.42)
+    move m
+}
+
+/// Where the lamp of effect jack `j` sits, on the outer side of its box.
+pub fn led_seat(j: u64) -> math.Vec3 {
+    let p = jack_top(j)
+    if j < 6 { return v3(p.x - 1.2, RAIL_H, p.z) }
+    v3(if p.x < 0.0 { -UNIT_X - 2.2 } else { UNIT_X + 2.2 }, UNIT_H, p.z)
+}
+
+pub fn led(j: u64) -> Mesh {
+    let m = Mesh.new()
+    let p = led_seat(j)
+    m.placed(shift(p.x, p.y, p.z)) { mut m =>
+        m.ink = chrome()
+        m.lathe([v2(0.36, 0.0), v2(0.34, 0.09), v2(0.25, 0.10)], 24)
+        m.ink = paint(JACK_HUES[j], 0.2, 0.0, GLOW)
+        m.lathe([v2(0.25, 0.05), v2(0.25, 0.14), v2(0.19, 0.24), v2(0.10, 0.29), v2(0.0, 0.30)], 24)
+    }
+    move m
+}

@@ -1,0 +1,99 @@
+namespace mixer
+
+priv fn look_down(p: math.Vec3) -> math.Ray {
+    math.Ray.new(p.add(math.Vec3.new(0.0, 30.0, 0.0)), math.Vec3.NEG_Y)
+}
+
+test "every jack is hit from above and sits on its own deck" {
+    for j in 0u64..JACKS {
+        assert jack_under(look_down(jack_top(j)), 0.0) is .Some(h) && h == j
+        assert deck_height(jack_top(j)) > 0.5
+    }
+    assert jack_under(look_down(math.Vec3.new(0.0, 0.0, 11.0)), 0.0) is .None
+}
+
+test "starter patch feeds crush, space and echo" {
+    let c = Patch.new()
+    assert c.fed(6) && c.fed(9) && c.fed(7)
+    assert !c.fed(8) && !c.fed(10) && !c.fed(4) && !c.fed(5)
+    assert c.state() == ((1u32 << 6) | (3u32 << 15) | (4u32 << 9))
+}
+
+test "one plug per jack, and only a source into an effect routes sound" {
+    let c = Patch.new()
+    assert !c.plug_in(6, 6)
+    assert c.plug_in(6, 1)
+    assert !c.fed(10)
+    assert c.plug_in(7, 10)
+    assert c.fed(10)
+    c.drop_plug(6, math.Vec3.new(0.0, 0.0, 11.0))
+    assert !c.fed(10)
+    assert c.plug_in(6, 4)
+    assert !c.fed(10) && !c.fed(4)
+}
+
+test "cords sag, stay above the desk and end at their plugs" {
+    let c = Patch.new()
+    for i in 0u64..CABLES {
+        let a = c.tail(i * 2)
+        let b = c.tail(i * 2 + 1)
+        assert c.p[i * CORD_PTS].distance(a) < 0.05
+        assert c.p[i * CORD_PTS + CORD_PTS - 1].distance(b) < 0.05
+        let lowest: f32 = 100.0
+        let length: f32 = 0.0
+        for k in 0u64..CORD_PTS {
+            let p = c.p[i * CORD_PTS + k]
+            assert std.f32.is_finite(p.x + p.y + p.z)
+            assert p.y >= CORD_R - 0.01
+            lowest = std.f32.min(lowest, p.y)
+            if k > 0 { length += p.distance(c.p[i * CORD_PTS + k - 1]) }
+        }
+        assert length > a.distance(b)
+        assert lowest < std.f32.min(a.y, b.y) - 0.3 || lowest < 1.5
+    }
+    let out: Vec<f32> = []
+    sweep(c, mut out)
+    assert out.len() == CABLES * RINGS.to_u64() * 12
+}
+
+priv fn aim(mut g: Game, at: math.Vec3) -> (f32, f32) {
+    let s = g.project(at)
+    (s.x, s.y)
+}
+
+test "dragging a plug between jacks moves the patch" {
+    let g = Game.new(1, false)
+    g.resize(1.777)
+    let (x0, y0) = aim(mut g, jack_top(6))
+    g.press(x0, y0, 0.0)
+    assert !g.patch.fed(6)
+    let (x1, y1) = aim(mut g, jack_top(8))
+    g.point(x1, y1)
+    g.lift()
+    assert g.patch.fed(8) && !g.patch.fed(6)
+}
+
+test "pressing an empty jack pulls a spare cable, and a tap puts it back" {
+    let g = Game.new(1, false)
+    g.resize(1.777)
+    let (x, y) = aim(mut g, jack_top(10))
+    g.press(x, y, 0.0)
+    g.lift()
+    assert g.patch.plug_at(10) is .None
+    g.press(x, y, 0.0)
+    let (x1, y1) = aim(mut g, jack_top(1))
+    g.point(x1, y1)
+    g.lift()
+    assert g.patch.fed(10)
+}
+
+test "dropping a plug on the mat unplugs it" {
+    let g = Game.new(1, false)
+    g.resize(1.777)
+    let (x, y) = aim(mut g, jack_top(9))
+    g.press(x, y, 0.0)
+    let (x1, y1) = aim(mut g, math.Vec3.new(13.0, 0.3, 9.0))
+    g.point(x1, y1)
+    g.lift()
+    assert !g.patch.fed(9) && g.patch.plug_at(9) is .None
+}

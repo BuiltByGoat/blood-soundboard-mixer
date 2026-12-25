@@ -209,7 +209,7 @@ uniform int uCount, uRegion;
 uniform vec3 uHue[6];
 uniform float uWord[6], uGlow[6], uPulse[6], uAlarm[6], uLamp[8];
 // `uFine`: rendered size over screen size. Later frames fill in what one frame is too coarse for.
-uniform float uWarm, uMove, uFine;
+uniform float uWarm, uMove, uFine, uLit;
 
 // `w` is the size of a screen pixel in atlas texels, measured outside any branch.
 float decal(vec2 px, float w) {
@@ -451,6 +451,10 @@ void main() {
     vec3 hue = seg < 6 ? vec3(0.20, 0.85, 0.18) : seg < 8 ? vec3(1.0, 0.62, 0.08) : vec3(1.0, 0.10, 0.05);
     s.albedo = hue * 0.12 + 0.01;
     s.glow = hue * (0.04 + on * 3.2);
+    s.coat = 1.0;
+  } else if (id == 23) {
+    s.albedo = vCol * 0.22 + 0.008;
+    s.glow = (vCol + 0.01) * (0.03 + uLit * 4.2) * (0.5 + 0.5 * max(dot(gn, normalize(uEye - vP)), 0.0));
     s.coat = 1.0;
   } else if (id == 16) {
     float br = noise(vec2(vP.x * 1.2, vL.y * 60.0 + vL.z * 60.0)) - 0.5;

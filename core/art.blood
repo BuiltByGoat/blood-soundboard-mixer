@@ -66,7 +66,7 @@ priv fn Atlas.arc(mut a: Atlas, p: Pen, cx: f32, cy: f32, r: f32, a0: f32, a1: f
 }
 
 /// Single-stroke engraving alphabet on a 4 x 6 grid: digit pairs are points, spaces lift the pen.
-priv fn glyph(c: u8) -> str {
+pub fn glyph(c: u8) -> str {
     match c {
         'A' => "0004264440 0242"
         'B' => "00063645443303 3342413000"

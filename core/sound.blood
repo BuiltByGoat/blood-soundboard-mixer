@@ -12,7 +12,9 @@ pub const SFX_ROCKER: u32 = 4
 pub const SFX_PUSH: u32 = 5
 pub const SFX_SPRING: u32 = 6
 pub const SFX_SLIDE: u32 = 7
-pub const SFX_COUNT: u32 = 8
+pub const SFX_PLUG: u32 = 8
+pub const SFX_UNPLUG: u32 = 9
+pub const SFX_COUNT: u32 = 10
 
 priv fn at_ms(x: f64) -> u64 { audio.ms_to_ns(x) }
 
@@ -46,6 +48,16 @@ pub fn effect(id: u32) -> Vec<f32> {
         6 => {
             t.strike(0, .Metal, 2349.3, 28.0, 0.5, 0.0, 0.18)
             t.strike(at_ms(3.0), .Wood, 520.0, 34.0, 0.5, 0.0, 0.34)
+        }
+        8 => {
+            t.strike(0, .Metal, 2637.0, 90.0, 0.8, 0.0, 0.34)
+            t.strike(at_ms(22.0), .Metal, 1568.0, 60.0, 0.7, 0.0, 0.40)
+            t.tap(at_ms(23.0), 96.0, 0.7, 70.0, 0.4, 0.0, 0.70)
+        }
+        9 => {
+            t.friction(0, 38.0, 2600.0, 4200.0, 0.0, 0.0, 0.14)
+            t.strike(at_ms(34.0), .Metal, 2093.0, 80.0, 0.8, 0.0, 0.34)
+            t.tap(at_ms(35.0), 150.0, 0.5, 60.0, 0.4, 0.0, 0.34)
         }
         _ => {
             t.friction(0, 46.0, 2100.0, 3300.0, 0.0, 0.0, 0.16)

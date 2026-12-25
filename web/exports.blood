@@ -66,6 +66,7 @@ pub fn frame(h: u64, dt: f32, draw: u32) -> u32 needs { Gl, Page } {
         w.live = w.game.powered()
         Page.spin(if w.live { 1 } else { 0 }, if w.live { mixer.START_TIME } else { mixer.STOP_TIME })
     }
+    Page.patch(w.game.patch.state())
     let set = mixer.rack(w.game.dials)
     if set != w.set {
         Page.rack(set)
@@ -80,7 +81,7 @@ pub fn frame(h: u64, dt: f32, draw: u32) -> u32 needs { Gl, Page } {
     }
     Page.quiet(w.game.quiet())
     let focus: i32 = if w.game.hover_pad is .Some(i) { i.to_i32() } else { -1 }
-    let cursor: u32 = if w.game.turning is .Some(_) { 2 } else if w.game.hover_dial is .Some(_) || w.game.hover_pad is .Some(_) { 1 } else { 0 }
+    let cursor: u32 = if w.game.turning is .Some(_) || w.game.patch.held is .Some(_) { 2 } else if w.game.hover_dial is .Some(_) || w.game.hover_pad is .Some(_) || w.game.patch.hover_end is .Some(_) || w.game.patch.hover_jack is .Some(_) { 1 } else { 0 }
     Page.status(w.game.active_pads().to_u32(), w.game.quiet(), w.game.clock, focus, cursor)
     let drew: u32 = 0
     if draw != 0 && w.ready {
@@ -97,6 +98,11 @@ pub fn probe(h: u64, kind: u32, i: u32, axis: u32) -> f32 {
         mixer.pad_seat((i % 12).to_u64())
     } else if kind == 1 {
         mixer.dial_seat((i % 14).to_u64()).transform_point3(math.Vec3.new(0.0, 0.6, 0.0))
+    } else if kind == 3 {
+        mixer.jack_top((i.to_u64()) % mixer.JACKS)
+    } else if kind == 4 {
+        let e = i.to_u64() % (mixer.CABLES * 2)
+        w.game.patch.tip[e].lerp(w.game.patch.tail(e), 0.75)
     } else {
         mixer.clear_seat()
     }
@@ -119,6 +125,15 @@ pub fn pads(h: u64) -> u32 {
     let n = w.game.active_pads().to_u32()
     std.hot.box_put<World>(h, move w)
     n
+}
+
+/// Active routes: three bits per effect jack, holding the feeding source jack plus one.
+@export("sb_patch_state")
+pub fn patch_state(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let code = w.game.patch.state()
+    std.hot.box_put<World>(h, move w)
+    code
 }
 
 @export("sb_knob")

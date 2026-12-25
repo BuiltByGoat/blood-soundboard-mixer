@@ -25,6 +25,7 @@ pub const LID: f32 = 18.0
 pub const PAD_LED: f32 = 20.0
 pub const PAD_CAP: f32 = 21.0
 pub const METER: f32 = 22.0
+pub const GLOW: f32 = 23.0
 pub const LCD: f32 = 19.0
 
 @derive(Copy)

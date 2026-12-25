@@ -38,4 +38,5 @@ pub extern service Page {
     fn rack(xs: [f32]) = "host_rack";
     fn pcm(slot: u32, stereo: [f32]) = "host_pcm";
     fn tempo(rate: f32) = "host_tempo";
+    fn patch(code: u32) = "host_patch";
 }

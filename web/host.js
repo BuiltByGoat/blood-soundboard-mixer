@@ -159,6 +159,7 @@ const env = {
   host_sfx: (id, gain, pan, rate) => sfx(id, gain, pan, rate),
   host_layer: (id, level) => { levels[id] = level; mix(id); },
   host_tempo: (r) => tempo(r),
+  host_patch: (code) => patch(code >>> 0),
   host_status: (...a) => status(...a),
   host_table: (...a) => arrange(a),
   host_dial: (i, at, on) => { dial = i < 0 ? "" : reading(i, at, on); },
@@ -168,7 +169,7 @@ const env = {
   host_pcm: (id, p, n) => take(id, mem.f32(p, n).slice()),
 };
 
-const RATE = 48000, SFX = 8, LAYERS_N = 12;
+const RATE = 48000, SFX = 10, LAYERS_N = 12;
 const pcm = [], sounds = [], levels = Array(LAYERS_N).fill(0), layers = [];
 let ac = null, out = null, music = null, ear = null, muted = false, loopAt = 0, lastT = -1, lastAt = 0;
 const ROOM = SFX + LAYERS_N, CURVE = SFX + LAYERS_N + 1, TOTAL = SFX + LAYERS_N + 2;
@@ -238,7 +239,7 @@ function load(id) {
   }
   sounds[id] = b;
   if (id >= SFX && id < ROOM) banks[0][id - SFX] = b;
-  if (id === ROOM) fx.room.buffer = b; else if (id >= SFX && track === 0) layer(id - SFX);
+  if (id === ROOM) { fx.room.buffer = b; if (pedalRoom) pedalRoom.buffer = b; } else if (id >= SFX && track === 0) layer(id - SFX);
   if (banks[0].filter(Boolean).length === LAYERS_N) paintTracks();
 }
 function stalled() {
@@ -261,10 +262,14 @@ function wake() {
     ac.onstatechange = icon;
     music = ac.createGain(); music.gain.value = 0.8;
     fx = chain(); music.connect(fx.gain); fx.level.connect(out);
+    buses = [ac.createGain(), ac.createGain()];
+    for (const bus of buses) bus.connect(music);
+    pedals = buildPedals();
     rack(0);
     loopAt = ac.currentTime + 0.05; lag = 0;
     for (let i = 0; i < TOTAL; i++) load(i);
     for (let t = 1; t < TRACK_N; t++) for (let i = 0; i < LAYERS_N; i++) loadTrack(t, i);
+    routePatch();
     if (pending >= 0 && ready(pending)) swap(pending);
     else if (track > 0 && ready(track)) for (let i = 0; i < LAYERS_N; i++) layer(i);
   }
@@ -403,6 +408,7 @@ function swap(t) {
     for (let i = 0; i < LAYERS_N; i++) if (banks[t][i]) { layer(i, true); layers[i].gain.setValueAtTime(0, at); layers[i].gain.setTargetAtTime(levels[i], at, XFADE / 3); }
     const dt = 60 / trackBpm(t) * 0.75;
     for (const d of fx.delays) d.delayTime.setTargetAtTime(dt, at, 0.02);
+    pedals[ECHO].echo.delayTime.setTargetAtTime(60 / trackBpm(t) / 2, at, 0.02);
   }
   if (from !== t) sfx(4, 0.5, 0, 1);
   paintTracks();
@@ -443,7 +449,7 @@ function icon() {
 function layer(i, atOnce) {
   const src = ac.createBufferSource(), g = ac.createGain(), len = sounds[SFX + i].duration;
   src.buffer = banks[track][i]; src.loop = true; g.gain.value = 0;
-  src.connect(g).connect(music);
+  src.connect(g).connect(buses[i < 6 ? 0 : 1]);
   const t = Math.max(loopAt, ac.currentTime + 0.02);
   const up = loopAt + lag - t;
   if (!turning) src.playbackRate.value = STILL;
@@ -482,6 +488,82 @@ function sfx(id, gain, pan, rate) {
   s.connect(g).connect(p).connect(out); s.start();
 }
 
+// Patch bay. Each effect box hangs off the mix as a parallel send, so an unplugged effect is silent
+// and the dry signal is never interrupted. Order matches jacks 4..10 in core/patch.blood.
+const SOURCE_NAMES = ["Drums", "Master", "Synth", "Mixer send"];
+const PEDAL_NAMES = ["Drive", "Tape wobble", "Crush", "Echo", "Warp", "Space", "Sub boost"];
+const ECHO = 3;
+let buses = null, pedals = null, patchCode = 0, patchNote = "", noteUntil = 0;
+function patch(code) {
+  if (code === patchCode) return;
+  const added = PEDAL_NAMES.map((name, i) => {
+    const s = (code >> (i * 3)) & 7;
+    return s && s !== ((patchCode >> (i * 3)) & 7) ? `${SOURCE_NAMES[s - 1]} → ${name}` : "";
+  }).filter(Boolean);
+  if (patchCode && added.length) { patchNote = added.join(", "); noteUntil = performance.now() + 2500; shown = ""; }
+  patchCode = code;
+  routePatch();
+}
+function routePatch() {
+  if (!ac || !pedals) return;
+  const t = ac.currentTime;
+  pedals.forEach((p, i) => {
+    const s = (patchCode >> (i * 3)) & 7;
+    p.sends.forEach((g, k) => g.gain.setTargetAtTime(s === k + 1 ? 1 : 0, t, 0.03));
+    p.level.gain.setTargetAtTime(s ? p.wet : 0, t, s ? 0.03 : 0.08);
+  });
+}
+function curve(f) {
+  return Float32Array.from({ length: 2048 }, (_, i) => f((i / 2047) * 2 - 1));
+}
+function buildPedals() {
+  const gain = (v = 1) => { const g = ac.createGain(); g.gain.value = v; return g; };
+  const filter = (type, f, q = 0.7) => { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+  const shaper = (f) => { const w = ac.createWaveShaper(); w.curve = curve(f); return w; };
+  const lfo = (hz, depth, param) => { const o = ac.createOscillator(), g = gain(depth); o.frequency.value = hz; o.connect(g).connect(param); o.start(); };
+  const wire = (...n) => n.reduce((a, b) => (a.connect(b), b));
+  // Taps: drum bus, both buses, synth bus, and the mixer's own post-drive signal.
+  const taps = [buses[0], music, buses[1], fx.high];
+  const make = (wet, build) => {
+    const input = gain(), level = gain(0);
+    build(input, level);
+    level.connect(fx.level);
+    const sends = taps.map((from) => { const g = gain(0); from.connect(g).connect(input); return g; });
+    return { sends, level, wet, input };
+  };
+  let echo;
+  const list = [
+    make(0.3, (a, z) => wire(a, gain(5), shaper((x) => Math.tanh(2.5 * x)), filter("lowpass", 4800), z)),
+    make(0.8, (a, z) => {
+      const d = ac.createDelay(0.1); d.delayTime.value = 0.018;
+      lfo(0.9, 0.006, d.delayTime); lfo(6.5, 0.0007, d.delayTime);
+      wire(a, d, filter("lowpass", 3800), z);
+    }),
+    make(0.34, (a, z) => wire(a, gain(3), shaper((x) => Math.round(Math.max(-1, Math.min(1, x)) * 4) / 4), filter("highpass", 250), filter("lowpass", 7000), z)),
+    make(0.75, (a, z) => {
+      const d = ac.createDelay(1), back = gain(0.55), dull = filter("lowpass", 2600);
+      d.delayTime.value = 60 / trackBpm(track) / 2;
+      wire(a, d, dull, z); wire(dull, back, d);
+      echo = d;
+    }),
+    make(1.3, (a, z) => {
+      const band = filter("bandpass", 1100, 7);
+      lfo(0.35, 850, band.frequency);
+      wire(a, band, z);
+    }),
+    make(1.1, (a, z) => {
+      const room = ac.createConvolver(), wide = ac.createDelay(0.1), pan = ac.createStereoPanner();
+      room.buffer = fx.room.buffer; wide.delayTime.value = 0.023; pan.pan.value = 0.8;
+      wire(a, room, z); wire(room, wide, pan, z);
+      pedalRoom = room;
+    }),
+    make(1.6, (a, z) => wire(a, filter("lowpass", 130), filter("lowpass", 130), gain(1.5), shaper((x) => Math.tanh(1.6 * x)), z)),
+  ];
+  list[ECHO].echo = echo;
+  return list;
+}
+let pedalRoom = null;
+
 const NAMES = ["Kick", "Snare", "Hats", "Perc", "Clap", "Ride", "Sub bass", "Arp", "Chords", "Lead", "Vox", "FX"];
 const KNOBS = ["Gain", "Drive", "Tone", "Decay", "Level", "Tempo"];
 let shown = "", dial = "", quiet = 0;
@@ -497,12 +579,13 @@ function reading(i, at, on) {
 }
 function status(active, quietNow, clock, focus, cursor) {
   canvas.style.cursor = ["default", "grab", "grabbing"][cursor];
-  const key = [active, quietNow, focus, cursor, dial, quiet].join();
+  if (noteUntil && performance.now() > noteUntil) { noteUntil = 0; patchNote = ""; }
+  const key = [active, quietNow, focus, cursor, dial, quiet, patchNote].join();
   if (key === shown) return;
   shown = key;
   $("count").textContent = `${active} of ${LAYERS_N} layers`;
-  $("hint").textContent = dial ? dial : quietNow && active ? (quietNow === 1 ? "The mixer is muted" : "The mixer is switched off")
-    : focus >= 0 ? `${NAMES[focus]} pad` : active === 0 ? "Tap a pad to bring a layer in" : "";
+  $("hint").textContent = dial ? dial : cursor === 2 ? "Drop it on a jack, or on the mat to unplug" : patchNote ? patchNote : quietNow && active ? (quietNow === 1 ? "The mixer is muted" : "The mixer is switched off")
+    : focus >= 0 ? `${NAMES[focus]} pad` : active === 0 ? "Tap a pad, then drag the cables to patch effects" : "";
 }
 const GOAL = 60, HAND = matchMedia("(pointer: coarse)").matches, MOST = HAND ? 0.75 : 1, LEAST = HAND ? 0.4 : 0.5;
 let scale = 0, wait = 3, climbed = false, steady = 0, sized = "", inner = "", fine = 2, skip = 0;
@@ -598,7 +681,7 @@ async function main() {
     if (!window.sbTest) requestAnimationFrame(tick);
   };
   $("fps").addEventListener("click", () => { const d = $("more"); d.hidden = !d.hidden; $("fps").setAttribute("aria-expanded", String(!d.hidden)); });
-  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, reels, fallback, banks, synthMs, chooseTrack, get track() { return track; }, get pending() { return pending; } };
+  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, get pedals() { return pedals; }, get patchCode() { return patchCode; }, reels, fallback, banks, synthMs, chooseTrack, get track() { return track; }, get pending() { return pending; } };
   requestAnimationFrame(tick);
 }
 main().catch((e) => { console.error(e); fail("The mixer could not start on this graphics driver."); });

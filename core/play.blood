@@ -21,6 +21,7 @@ pub struct Game {
     pub pad_sink: Vec<f32>
     pub hover_pad: Option<u64>
     pub cues: Vec<Cue>
+    pub patch: Patch
     pub time: f32
     pub clock: f32
     pub track: u32
@@ -52,7 +53,7 @@ pub fn Game.new(seed: u32, calm: bool) -> Game {
         pad_press: Vec.filled(PADS, 0.0)
         pad_sink: Vec.filled(PADS, 0.0)
         hover_pad: .None
-        cues: []
+        cues: [], patch: Patch.new()
         time: 0.0, clock: 0.0, track: 0, beat: 0.0, calm
         dist: 62.0, pitch: 0.97, aspect: 1.33
         ray: math.Ray.new(math.Vec3.new(0.0, 50.0, 0.0), math.Vec3.NEG_Y)
@@ -82,14 +83,13 @@ pub fn Game.resize(mut g: Game, aspect: f32) {
     g.aspect = std.f32.clamp(aspect, 0.3, 4.0)
     let tall = std.f32.smoothstep(1.15, 0.6, g.aspect)
     g.pitch = std.f32.lerp(0.93, 1.12, tall)
-    let crop = 1.4 * tall
     let lo: f32 = 18.0
     let hi: f32 = 160.0
     for k in 0u32..24 {
         let mid = (lo + hi) * 0.5
         let m = view_of(mid, g.pitch, g.aspect)
         let fits = true
-        for x in [-16.5 + crop, 17.5 - crop] {
+        for x in [-17.7f32, 17.7] {
             for z in [-14.2f32, 12.6] {
                 for y in [0.0f32, 3.8] {
                     let c = m.mul_vec4(math.Vec4.new(x, y, z, 1.0))
@@ -129,6 +129,7 @@ pub fn Game.point(mut g: Game, x: f32, y: f32) {
     g.mx = x
     g.my = y
     g.ray = g.ray_at(x, y)
+    if g.down { g.patch_drag() }
 }
 
 pub fn Game.press(mut g: Game, x: f32, y: f32, reach: f32) {
@@ -141,6 +142,7 @@ pub fn Game.press(mut g: Game, x: f32, y: f32, reach: f32) {
         g.dial_press(i)
         return
     }
+    if g.patch_press(reach) { return }
     if pad_under(g.ray, reach) is .Some(i) {
         g.toggle_pad(i)
     }
@@ -148,10 +150,12 @@ pub fn Game.press(mut g: Game, x: f32, y: f32, reach: f32) {
 
 pub fn Game.lift(mut g: Game) {
     g.down = false
+    g.patch_release()
     g.dial_release()
 }
 
 pub fn Game.cancel(mut g: Game) {
+    g.patch_release()
     g.down = false
     g.turning = .None
     g.pressed = .None
@@ -162,7 +166,11 @@ pub fn Game.update(mut g: Game, dt: f32) {
     g.time += step
     g.dials_move(step)
     g.clock_move(step)
-    g.hover_pad = if !g.down && !(dial_under(g.ray, 0.0) is .Some(_)) { pad_under(g.ray, 0.0) } else { .None }
+    let free = !g.down && !(dial_under(g.ray, 0.0) is .Some(_))
+    g.patch.hover_end = if free { g.patch.end_under(g.ray, 0.0) } else { .None }
+    if g.patch.held is .None { g.patch.hover_jack = if free { jack_under(g.ray, 0.0) } else { .None } }
+    g.patch.update(step)
+    g.hover_pad = if free && g.patch.hover_end is .None && g.patch.hover_jack is .None { pad_under(g.ray, 0.0) } else { .None }
 }
 
 pub fn Game.quiet(g: Game) -> u32 {
