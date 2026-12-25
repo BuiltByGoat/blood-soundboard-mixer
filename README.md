@@ -2,7 +2,7 @@
 
 ![Blood Soundboard Mixer: a walnut-cheeked mixer above a twelve-pad soundboard on a green cutting mat](screenshot.png)
 
-A 12-pad 3D soundboard mixer that runs in the browser, rendered with WebGL and played through Web Audio. It is written in [Blood](https://github.com/anomalyco/blood) (`v0.0.19`) and compiled to one self-contained WebAssembly HTML file, so it runs offline with nothing to install.
+A 12-pad 3D soundboard mixer that runs in the browser, rendered with WebGL and played through Web Audio. It is written in [Blood](https://github.com/anomalyco/blood) (`v0.0.22`) and compiled to one self-contained WebAssembly HTML file, so it runs offline with nothing to install.
 
 A walnut-cheeked mixer sits at the back of a green cutting mat, with the twelve-pad soundboard in front. Each pad toggles a looping layer (kick, snare, hats, percussion, clap, ride, sub bass, arpeggio, chords, lead, vox, FX). The layers run through the mixer's GAIN, DRIVE, TONE, DECAY, LEVEL and TEMPO knobs, plus the A/B, POWER and MUTE switches. CLEAR drops the whole mix.
 
@@ -29,7 +29,7 @@ Meshes, wood, metal, labels and every sound are generated when the page loads.
 
 **Play it now:** download `blood-soundboard-mixer.html` from the [latest GitHub Release](https://github.com/BuiltByGoat/blood-soundboard-mixer/releases/latest) and open it in any modern browser.
 
-**Build from source:** Blood 0.0.19, Clang 20+ and `wasm-ld` are required.
+**Build from source:** Blood 0.0.22, Clang 20+ and `wasm-ld` are required.
 
 ```sh
 blood test core --all-reaching
