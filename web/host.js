@@ -175,58 +175,117 @@ let ac = null, out = null, music = null, ear = null, muted = false, loopAt = 0, 
 const ROOM = SFX + LAYERS_N, CURVE = SFX + LAYERS_N + 1, TOTAL = SFX + LAYERS_N + 2;
 let set = null, fx = null, turning = true, lag = 0, groove = 1;
 const reels = [], STILL = 0.02;
-let worker = null, spare = false;
+let spare = false;
 const TRACK_SLOT = 100, TRACK_N = 4, XFADE = 0.04;
 const TRACK_NAMES = ["Midnight 92", "Neon Drive", "Velvet Dub", "Circuit Break"];
-const bankPcm = Array.from({ length: TRACK_N }, () => []), banks = Array.from({ length: TRACK_N }, () => []);
-let track = 0, pending = -1, synthTrack = -1, synthAt = 0, synthT0 = 0;
-const synthMs = [];
+const banks = Array.from({ length: TRACK_N }, () => []);
+let track = 0, pending = -1;
+const synthMs = [], askedAt = [];
 function take(id, s) {
   if (id >= TRACK_SLOT) return takeTrack(id, s);
   if (pcm[id]) return;
   pcm[id] = s;
   if (ac) load(id);
-  if (pcm.filter(Boolean).length === TOTAL) worker?.terminate();
+}
+// Synthesis takes seconds, so it runs in a small pool of workers, one sound per job. Each free worker
+// picks the most wanted job at that moment, so a click jumps the queue.
+const crew = [], busy = new Set(), PREFETCH = !matchMedia("(pointer: coarse)").matches;
+let watch = 0;
+const slot = (t, i) => TRACK_SLOT + t * LAYERS_N + i;
+const made = (id) => (id >= TRACK_SLOT ? !!banks[Math.floor((id - TRACK_SLOT) / LAYERS_N)][(id - TRACK_SLOT) % LAYERS_N] : !!pcm[id]);
+function nextJob() {
+  const open = (id) => !made(id) && !busy.has(id);
+  // Effects first, then the clicked track, then Midnight 92, then whatever else is prefetched.
+  for (let id = 0; id < TOTAL; id++) if ((id < SFX || id >= ROOM) && open(id)) return id;
+  const order = pending > 0 ? [pending, 0] : [0];
+  if (PREFETCH) for (let t = 1; t < TRACK_N; t++) if (t !== pending) order.push(t);
+  for (const t of order) for (let i = 0; i < LAYERS_N; i++) {
+    const id = t ? slot(t, i) : SFX + i;
+    if (open(id)) return id;
+  }
+  return -1;
 }
 function render() {
+  if (spare) return pump();
   try {
-    worker = new Worker(URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
-      let X;
-      const env = {};
-      const m = await WebAssembly.compile(data);
-      for (const i of WebAssembly.Module.imports(m)) env[i.name] = () => 0;
-      env.host_pcm = (id, p, n) => {
-        const s = new Float32Array(X.memory.buffer, p >>> 0, Number(n)).slice();
-        postMessage({ id, s }, [s.buffer]);
+    const source = `let ready;
+      onmessage = ({ data }) => {
+        if (data.wasm) return (ready = (async () => {
+          let X;
+          const env = {};
+          const m = await WebAssembly.compile(data.wasm);
+          for (const i of WebAssembly.Module.imports(m)) env[i.name] = () => 0;
+          env.host_pcm = (id, p, n) => {
+            const s = new Float32Array(X.memory.buffer, p >>> 0, Number(n)).slice();
+            postMessage({ id, s }, [s.buffer]);
+          };
+          X = (await WebAssembly.instantiate(m, { env })).exports;
+          X.__wasm_call_ctors?.();
+          return X;
+        })());
+        ready.then((X) => {
+          const at = data.id - ${TRACK_SLOT};
+          if (at < 0) X.sb_sound(data.id); else X.sb_layer(Math.floor(at / ${LAYERS_N}), at % ${LAYERS_N});
+        });
       };
-      X = (await WebAssembly.instantiate(m, { env })).exports;
-      X.__wasm_call_ctors?.();
-      for (let i = 0; i < ${TOTAL}; i++) X.sb_sound(i);
-    }; onunhandledrejection = (e) => { throw e.reason; };`], { type: "text/javascript" })));
-    worker.onmessage = ({ data }) => take(data.id, data.s);
-    worker.onerror = fallback;
-    worker.postMessage(bytes);
-    let had = 0;
-    const watch = setInterval(() => {
-      const n = pcm.filter(Boolean).length;
-      if (n === TOTAL || spare) return clearInterval(watch);
-      if (n === had) fallback();
-      had = n;
+      onunhandledrejection = (e) => { throw e.reason; };`;
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    const size = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    while (crew.length < size) {
+      const w = { thread: new Worker(url), jobs: [], seen: performance.now() };
+      w.thread.onmessage = ({ data }) => {
+        w.seen = performance.now();
+        w.jobs = w.jobs.filter((id) => id !== data.id);
+        busy.delete(data.id);
+        take(data.id, data.s);
+        feed(w);
+      };
+      w.thread.onerror = fallback;
+      w.thread.postMessage({ wasm: bytes });
+      crew.push(w);
+    }
+    crew.forEach(feed);
+    // A worker that never answers (blocked, or out of memory) must not leave a track loading for good.
+    watch ||= setInterval(() => {
+      if (crew.some((w) => w.jobs.length && performance.now() - w.seen > 30000)) fallback();
     }, 5000);
   } catch { fallback(); }
 }
+// Two jobs in hand, so a worker never waits for a busy frame loop to hand it the next one.
+function feed(w) {
+  if (spare) return;
+  while (w.jobs.length < 2) {
+    const id = nextJob();
+    if (id < 0) break;
+    if (!w.jobs.length) w.seen = performance.now();
+    w.jobs.push(id); busy.add(id);
+    w.thread.postMessage({ id });
+  }
+  if (!busy.size) retire();
+}
+function retire() {
+  for (const w of crew.splice(0)) w.thread.terminate();
+  clearInterval(watch); watch = 0;
+}
+// No workers: make the same jobs on the page, one per task, so frames keep drawing.
 function fallback() {
   if (spare) return;
   spare = true;
-  worker?.terminate();
-  let i = 0;
-  const next = () => {
-    while (i < TOTAL && pcm[i]) i++;
-    if (i === TOTAL) return;
-    X.sb_sound(i);
-    setTimeout(next, 60);
-  };
-  next();
+  retire(); busy.clear();
+  pump();
+}
+let pumping = false;
+function pump() {
+  if (pumping) return;
+  const id = nextJob();
+  if (id < 0) return;
+  pumping = true;
+  setTimeout(() => {
+    const at = id - TRACK_SLOT;
+    if (at < 0) X.sb_sound(id); else X.sb_layer(Math.floor(at / LAYERS_N), at % LAYERS_N);
+    pumping = false;
+    pump();
+  }, 60);
 }
 function load(id) {
   const s = pcm[id];
@@ -240,7 +299,8 @@ function load(id) {
   sounds[id] = b;
   if (id >= SFX && id < ROOM) banks[0][id - SFX] = b;
   if (id === ROOM) { fx.room.buffer = b; if (pedalRoom) pedalRoom.buffer = b; } else if (id >= SFX && track === 0) layer(id - SFX);
-  if (banks[0].filter(Boolean).length === LAYERS_N) paintTracks();
+  if (pending === 0 && ready(0)) swap(0);
+  if (ready(0)) paintTracks();
 }
 function stalled() {
   if (!ac || ac.state !== "running") return false;
@@ -250,7 +310,7 @@ function stalled() {
 }
 function wake() {
   try { navigator.audioSession.type = "playback"; } catch {}
-  if (stalled()) { ac.close().catch(() => {}); ac = null; sounds.length = 0; layers.length = reels.length = 0; for (const b of banks) b.length = 0; lastT = -1; }
+  if (stalled()) { ac.close().catch(() => {}); ac = null; sounds.length = 0; layers.length = reels.length = 0; banks[0].length = 0; lastT = -1; }
   if (!ac) {
     ac = new (window.AudioContext ?? window.webkitAudioContext)({ latencyHint: "interactive" });
     out = ac.createGain();
@@ -268,7 +328,6 @@ function wake() {
     rack(0);
     loopAt = ac.currentTime + 0.05; lag = 0;
     for (let i = 0; i < TOTAL; i++) load(i);
-    for (let t = 1; t < TRACK_N; t++) for (let i = 0; i < LAYERS_N; i++) loadTrack(t, i);
     routePatch();
     if (pending >= 0 && ready(pending)) swap(pending);
     else if (track > 0 && ready(track)) for (let i = 0; i < LAYERS_N; i++) layer(i);
@@ -343,41 +402,20 @@ function wav(s) {
   return URL.createObjectURL(new Blob([v], { type: "audio/wav" }));
 }
 const trackBpm = (t) => X.sb_track_bpm(t);
-const ready = (t) => banks[t].filter(Boolean).length === LAYERS_N;
+const layersIn = (t) => banks[t].filter(Boolean).length;
+const ready = (t) => layersIn(t) === LAYERS_N;
+// An AudioBuffer needs no context, so a track can be finished before the first click.
 function takeTrack(id, s) {
   const t = Math.floor((id - TRACK_SLOT) / LAYERS_N), i = (id - TRACK_SLOT) % LAYERS_N;
-  if (t >= TRACK_N || bankPcm[t][i]) return;
-  bankPcm[t][i] = s;
-  if (ac) loadTrack(t, i);
-}
-function loadTrack(t, i) {
-  const s = bankPcm[t][i];
-  if (!s || banks[t][i]) return;
-  const n = Math.floor(s.length / 2), b = ac.createBuffer(2, n, RATE), l = b.getChannelData(0), r = b.getChannelData(1);
+  if (t >= TRACK_N || banks[t][i]) return;
+  const n = Math.floor(s.length / 2), b = new AudioBuffer({ numberOfChannels: 2, length: n, sampleRate: RATE }), l = b.getChannelData(0), r = b.getChannelData(1);
   for (let k = 0; k < n; k++) { l[k] = s[2 * k]; r[k] = s[2 * k + 1]; }
   banks[t][i] = b;
   if (ready(t)) {
-    synthMs[t] = Math.round(performance.now() - synthT0);
-    synthTrack = -1;
+    if (askedAt[t]) synthMs[t] = Math.round(performance.now() - askedAt[t]);
     if (pending === t) swap(t);
-    pump();
   }
   paintTracks();
-}
-// Synthesizes one layer per macrotask on the page's own module so the frame loop keeps drawing.
-// Synthesizes the pending track one layer per macrotask on the page's own module, so frames keep drawing.
-function pump() {
-  if (synthTrack >= 0 || pending < 1) return;
-  const t = pending;
-  if (bankPcm[t].filter(Boolean).length === LAYERS_N) return;
-  synthTrack = t; synthAt = 0; synthT0 = performance.now();
-  const next = () => {
-    while (synthAt < LAYERS_N && bankPcm[t][synthAt]) synthAt++;
-    if (synthAt === LAYERS_N) { synthTrack = -1; if (pending !== t && pending > 0) pump(); return; }
-    X.sb_layer(t, synthAt++);
-    setTimeout(next, 0);
-  };
-  setTimeout(next, 0);
 }
 function chooseTrack(t) {
   t = ((t % TRACK_N) + TRACK_N) % TRACK_N;
@@ -385,7 +423,7 @@ function chooseTrack(t) {
   if (t === track) { pending = -1; paintTracks(); return; }
   pending = t;
   wake();
-  if (ready(t)) swap(t); else pump();
+  if (ready(t)) swap(t); else { askedAt[t] = performance.now(); render(); }
   paintTracks();
 }
 function swap(t) {
@@ -405,6 +443,7 @@ function swap(t) {
   X.sb_set_track(H, t);
   if (ac && from !== t) {
     const at = ac.currentTime + 0.01;
+    loopAt = at; lag = 0;
     for (let i = 0; i < LAYERS_N; i++) if (banks[t][i]) { layer(i, true); layers[i].gain.setValueAtTime(0, at); layers[i].gain.setTargetAtTime(levels[i], at, XFADE / 3); }
     const dt = 60 / trackBpm(t) * 0.75;
     for (const d of fx.delays) d.delayTime.setTargetAtTime(dt, at, 0.02);
@@ -417,10 +456,12 @@ function paintTracks() {
   const box = $("tracks");
   if (!box) return;
   [...box.querySelectorAll("button")].forEach((b, t) => {
-    const on = t === track, busy = pending === t && !ready(t);
+    const on = t === track, loading = pending === t && !ready(t), done = Math.round((layersIn(t) / LAYERS_N) * 100);
     b.setAttribute("aria-pressed", String(on));
-    b.dataset.loading = busy;
-    b.querySelector("small").textContent = busy ? "loading…" : `${Math.round(trackBpm(t))} BPM`;
+    b.setAttribute("aria-busy", String(loading));
+    b.dataset.loading = loading;
+    b.style.setProperty("--done", `${done}%`);
+    b.querySelector("small").textContent = loading ? `loading ${done}%` : `${Math.round(trackBpm(t))} BPM`;
   });
   box.dataset.track = track;
 }
@@ -447,7 +488,7 @@ function icon() {
   $("sound").title = muted ? "Turn sound on" : "Turn sound off";
 }
 function layer(i, atOnce) {
-  const src = ac.createBufferSource(), g = ac.createGain(), len = sounds[SFX + i].duration;
+  const src = ac.createBufferSource(), g = ac.createGain(), len = banks[track][i].duration;
   src.buffer = banks[track][i]; src.loop = true; g.gain.value = 0;
   src.connect(g).connect(buses[i < 6 ? 0 : 1]);
   const t = Math.max(loopAt, ac.currentTime + 0.02);
@@ -681,7 +722,7 @@ async function main() {
     if (!window.sbTest) requestAnimationFrame(tick);
   };
   $("fps").addEventListener("click", () => { const d = $("more"); d.hidden = !d.hidden; $("fps").setAttribute("aria-expanded", String(!d.hidden)); });
-  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, get pedals() { return pedals; }, get patchCode() { return patchCode; }, reels, fallback, banks, synthMs, chooseTrack, get track() { return track; }, get pending() { return pending; } };
+  if (window.sbTest) window.sb = { pace, get scale() { return scale; }, X, H, tick, env, pcm, sounds, levels, get ac() { return ac; }, get out() { return out; }, get fx() { return fx; }, get music() { return music; }, get pedals() { return pedals; }, get patchCode() { return patchCode; }, reels, fallback, banks, synthMs, busy, chooseTrack, get track() { return track; }, get pending() { return pending; } };
   requestAnimationFrame(tick);
 }
 main().catch((e) => { console.error(e); fail("The mixer could not start on this graphics driver."); });

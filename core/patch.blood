@@ -1,4 +1,4 @@
-/// Patch cables: jacks, plug dragging, routing state and a small position-based cable simulation.
+/// Patch cables: jacks, plug dragging, routing state and a damped cable drape.
 /// The jack-and-drape idea, plug models and braided sweep come from zhabinskiy/blood-patch-six (MIT).
 namespace mixer
 
@@ -58,7 +58,7 @@ pub struct Patch {
     pub tip: Vec<math.Vec3>
     pub up: Vec<math.Vec3>
     pub p: Vec<math.Vec3>
-    q: Vec<math.Vec3>
+    v: Vec<math.Vec3>
     len: Vec<f32>
     pub stir: Vec<f32>
     pub held: Option<u64>
@@ -66,8 +66,6 @@ pub struct Patch {
     pub hover_jack: Option<u64>
     hand: math.Vec3
     fresh: bool
-    calm: u32
-    carry: f32
 }
 
 pub fn Patch.new() -> Patch {
@@ -75,9 +73,9 @@ pub fn Patch.new() -> Patch {
         ends: Vec.filled(CABLES * 2, NO_JACK)
         rest: Vec.filled(CABLES * 2, math.Vec3.ZERO), lie: Vec.filled(CABLES * 2, math.Vec3.X)
         tip: Vec.filled(CABLES * 2, math.Vec3.ZERO), up: Vec.filled(CABLES * 2, math.Vec3.Y)
-        p: Vec.filled(CABLES * CORD_PTS, math.Vec3.ZERO), q: Vec.filled(CABLES * CORD_PTS, math.Vec3.ZERO)
+        p: Vec.filled(CABLES * CORD_PTS, math.Vec3.ZERO), v: Vec.filled(CABLES * CORD_PTS, math.Vec3.ZERO)
         len: Vec.filled(CABLES, 0.0), stir: Vec.filled(CABLES, 1.0)
-        held: .None, hover_end: .None, hover_jack: .None, hand: math.Vec3.ZERO, fresh: false, calm: 0, carry: 0.0
+        held: .None, hover_end: .None, hover_jack: .None, hand: math.Vec3.ZERO, fresh: false
     }
     for e in 0u64..CABLES * 2 {
         c.rest[e] = math.Vec3.new(HOME_X[e], 0.30, HOME_Z[e])
@@ -98,23 +96,70 @@ pub fn Patch.new() -> Patch {
         c.up[e] = u
     }
     for i in 0u64..CABLES {
-        let a = c.tail(i * 2)
-        let b = c.tail(i * 2 + 1)
-        c.len[i] = slack(a, b)
-        for k in 0u64..CORD_PTS {
-            let t = k.to_f32() / (CORD_PTS - 1).to_f32()
-            let at = a.lerp(b, t)
-            let sag = 4.0 * t * (1.0 - t)
-            let down = math.Vec3.new(at.x, std.f32.max(CORD_R, at.y * (1.0 - sag)), at.z + sag * 1.2)
-            c.p[i * CORD_PTS + k] = down
-            c.q[i * CORD_PTS + k] = down
-        }
+        let t = c.drape(i)
+        for k in 0u64..CORD_PTS { c.p[i * CORD_PTS + k] = t[k] }
+        c.len[i] = path_length(t)
     }
-    for _ in 0u32..700 { c.step(1.0 / 180.0) }
     move c
 }
 
-priv fn slack(a: math.Vec3, b: math.Vec3) -> f32 { a.distance(b) * 1.14 + 3.0 }
+priv fn path_length(t: Vec<math.Vec3>) -> f32 {
+    let l: f32 = 0.0
+    for k in 1u64..t.len() { l += t[k].distance(t[k - 1]) }
+    l
+}
+
+/// Where cable `i` comes to rest: a heavy drape between its two plugs, leaving each along its barrel.
+/// A pure function of the plugs, so a settled cable cannot jitter.
+priv fn Patch.drape(c: Patch, i: u64) -> Vec<math.Vec3> {
+    let a = c.tail(i * 2)
+    let b = c.tail(i * 2 + 1)
+    let ua = c.up[i * 2]
+    let ub = c.up[i * 2 + 1]
+    let flat = math.Vec3.new(b.x - a.x, 0.0, b.z - a.z)
+    let reach = flat.length()
+    let sag = std.f32.min(3.4, 1.4 + reach * 0.22)
+    // Bow toward the back of the desk, away from the lettering; loose pairs open into a loop.
+    let side = math.Vec3.new(flat.z, 0.0, -flat.x).try_normalize() ?? math.Vec3.X
+    if side.z > 0.0 { side = side.scale(-1.0) }
+    let loose = c.ends[i * 2] == NO_JACK && c.ends[i * 2 + 1] == NO_JACK
+    let bow: f32 = if loose { 1.9 } else { std.f32.min(1.3, 0.3 + reach * 0.12) }
+    let t: Vec<math.Vec3> = Vec.filled(CORD_PTS, math.Vec3.ZERO)
+    let floor: Vec<f32> = Vec.filled(CORD_PTS, 0.0)
+    for k in 0u64..CORD_PTS {
+        let s = k.to_f32() / (CORD_PTS - 1).to_f32()
+        let r = 1.0 - s
+        let belly = 16.0 * s * s * r * r
+        let exit_a = 5.0 * s * r * r * r * r * r
+        let exit_b = 5.0 * r * s * s * s * s * s
+        let at = a.lerp(b, s).add(ua.scale(exit_a)).add(ub.scale(exit_b)).add(side.scale(bow * belly))
+        floor[k] = deck_height(at) + CORD_R
+        t[k] = math.Vec3.new(at.x, at.y - sag * belly, at.z)
+    }
+    for k in 2u64..CORD_PTS - 2 { t[k] = math.Vec3.new(t[k].x, std.f32.max(floor[k], t[k].y), t[k].z) }
+    for _ in 0u32..8 {
+        for k in 2u64..CORD_PTS - 2 {
+            let y = (t[k - 1].y + 2.0 * t[k].y + t[k + 1].y) * 0.25
+            t[k] = math.Vec3.new(t[k].x, std.f32.max(floor[k], y), t[k].z)
+        }
+    }
+    // Even spacing, so the braid and the moulded boots keep their size.
+    let total = path_length(t)
+    let out: Vec<math.Vec3> = Vec.filled(CORD_PTS, t[0])
+    let j: u64 = 1
+    let gone: f32 = 0.0
+    for k in 1u64..CORD_PTS - 1 {
+        let want = total * k.to_f32() / (CORD_PTS - 1).to_f32()
+        while j < CORD_PTS - 1 && gone + t[j].distance(t[j - 1]) < want {
+            gone += t[j].distance(t[j - 1])
+            j += 1
+        }
+        let seg = std.f32.max(t[j].distance(t[j - 1]), 1.0e-5)
+        out[k] = t[j - 1].lerp(t[j], std.f32.clamp((want - gone) / seg, 0.0, 1.0))
+    }
+    out[CORD_PTS - 1] = t[CORD_PTS - 1]
+    move out
+}
 
 pub fn Patch.plug_at(c: Patch, jack: u64) -> Option<u64> {
     for e in 0u64..CABLES * 2 { if c.ends[e] == jack { return .Some(e) } }
@@ -143,7 +188,6 @@ pub fn Patch.fed(c: Patch, jack: u64) -> bool {
 pub fn Patch.plug_in(mut c: Patch, end: u64, jack: u64) -> bool {
     if jack >= JACKS || c.plug_at(jack) is .Some(_) { return false }
     c.ends[end] = jack
-    c.calm = 0
     true
 }
 
@@ -157,7 +201,6 @@ pub fn Patch.drop_plug(mut c: Patch, end: u64, at: math.Vec3) {
     let other = c.tip[end ^ 1]
     let d = math.Vec3.new(other.x - x, 0.0, other.z - z)
     c.lie[end] = d.try_normalize() ?? math.Vec3.X
-    c.calm = 0
 }
 
 /// Height of whatever stands under `p`.
@@ -185,86 +228,52 @@ priv fn Patch.goal(c: Patch, e: u64) -> (math.Vec3, math.Vec3) {
 /// End of the plug barrel, where the cord starts.
 pub fn Patch.tail(c: Patch, e: u64) -> math.Vec3 { c.tip[e].add(c.up[e].scale(PLUG_TAIL * PLUG_SCALE)) }
 
-priv fn Patch.step(mut c: Patch, dt: f32) {
-    for i in 0u64..CABLES {
-        let base = i * CORD_PTS
-        let a = c.tail(i * 2)
-        let b = c.tail(i * 2 + 1)
-        c.len[i] = std.f32.lerp(c.len[i], slack(a, b), 0.04)
-        let seg = c.len[i] / (CORD_PTS - 1).to_f32()
-        for k in 2u64..CORD_PTS - 2 {
-            let at = c.p[base + k]
-            let v = at.sub(c.q[base + k]).scale(0.965)
-            c.q[base + k] = at
-            c.p[base + k] = at.add(v).add(math.Vec3.new(0.0, -70.0 * dt * dt, 0.0))
-        }
-        c.p[base] = a
-        c.p[base + 1] = a.add(c.up[i * 2].scale(seg))
-        c.p[base + CORD_PTS - 1] = b
-        c.p[base + CORD_PTS - 2] = b.add(c.up[i * 2 + 1].scale(seg))
-        for pass in 0u32..14 {
-            for n in 0u64..CORD_PTS - 1 {
-                let k = if pass % 2 == 0 { n } else { CORD_PTS - 2 - n }
-                let free_a = k >= 2 && k < CORD_PTS - 2
-                let free_b = k + 1 >= 2 && k + 1 < CORD_PTS - 2
-                if !free_a && !free_b { continue }
-                let x = c.p[base + k]
-                let y = c.p[base + k + 1]
-                let d = y.sub(x)
-                let l = std.f32.max(d.length(), 1.0e-5)
-                let fix = d.scale((l - seg) / l)
-                if free_a && free_b {
-                    c.p[base + k] = x.add(fix.scale(0.5))
-                    c.p[base + k + 1] = y.sub(fix.scale(0.5))
-                } else if free_a {
-                    c.p[base + k] = x.add(fix)
-                } else {
-                    c.p[base + k + 1] = y.sub(fix)
-                }
-            }
-        }
-        for k in 2u64..CORD_PTS - 2 {
-            let at = c.p[base + k]
-            let floor = deck_height(at) + CORD_R
-            if at.y < floor {
-                c.p[base + k] = math.Vec3.new(at.x, floor, at.z)
-                c.q[base + k] = c.q[base + k].lerp(c.p[base + k], 0.45)
-            }
-        }
-    }
-}
+/// Stiffness of the critically damped follow: a cable is within 1% of rest after about 0.4 s.
+priv const FOLLOW: f32 = 17.0
 
-/// Moves plugs toward where they belong and lets the cords follow.
+/// Moves plugs toward where they belong and lets the cords follow, heavy and without bounce.
 pub fn Patch.update(mut c: Patch, dt: f32) {
     let ease = std.f32.min(1.0, dt * 18.0)
-    let busy = false
     for e in 0u64..CABLES * 2 {
         let (t, u) = c.goal(e)
         if c.tip[e].distance(t) > 0.005 || c.up[e].distance(u) > 0.005 {
-            busy = true
             c.tip[e] = c.tip[e].lerp(t, ease)
             c.up[e] = c.up[e].lerp(u, ease).try_normalize() ?? u
+        } else {
+            c.tip[e] = t
+            c.up[e] = u
         }
     }
-    if busy || c.held is .Some(_) { c.calm = 0 }
-    if c.calm > 90 {
-        for i in 0u64..CABLES { c.stir[i] = 0.0 }
-        return
-    }
-    let before: Vec<math.Vec3> = Vec.from_fn(CABLES * CORD_PTS) { k => c.p[k] }
-    c.carry += dt
-    while c.carry >= 1.0 / 180.0 {
-        c.step(1.0 / 180.0)
-        c.carry -= 1.0 / 180.0
-    }
-    let most: f32 = 0.0
+    let fade = std.f32.exp(-FOLLOW * dt)
     for i in 0u64..CABLES {
-        let m: f32 = 0.0
-        for k in 0u64..CORD_PTS { m = std.f32.max(m, before[i * CORD_PTS + k].distance(c.p[i * CORD_PTS + k])) }
-        c.stir[i] = if m > 0.01 { 1.0 } else { 0.0 }
-        most = std.f32.max(most, m)
+        let rest = c.drape(i)
+        let base = i * CORD_PTS
+        let most: f32 = 0.0
+        for k in 0u64..CORD_PTS {
+            let at = c.p[base + k]
+            // The boots are moulded to their plugs; everything between has weight.
+            if k < 2 || k >= CORD_PTS - 2 {
+                c.p[base + k] = rest[k]
+                c.v[base + k] = math.Vec3.ZERO
+            } else {
+                // Exact critically damped step, so the motion is the same at any frame rate.
+                let x = at.sub(rest[k])
+                let drift = c.v[base + k].add(x.scale(FOLLOW))
+                let next = x.add(drift.scale(dt)).scale(fade)
+                let v = c.v[base + k].sub(drift.scale(FOLLOW * dt)).scale(fade)
+                if next.length() < 0.01 && v.length() < 0.15 {
+                    c.p[base + k] = rest[k]
+                    c.v[base + k] = math.Vec3.ZERO
+                } else {
+                    c.p[base + k] = rest[k].add(next)
+                    c.v[base + k] = v
+                }
+            }
+            most = std.f32.max(most, at.distance(c.p[base + k]))
+        }
+        c.stir[i] = if most > 0.01 { 1.0 } else { 0.0 }
+        c.len[i] = path_length(rest)
     }
-    if dt > 0.0 { c.calm = if most < 0.012 && !busy { c.calm + 1 } else { 0 } }
 }
 
 /// Plug under the pointer, so a seated or loose plug can be grabbed.
@@ -351,7 +360,6 @@ pub fn Game.patch_release(mut g: Game) {
     // A tap on an empty jack is not a patch: put the spare back where it was.
     if fresh && g.travel < 0.03 {
         g.patch.ends[e ^ 1] = NO_JACK
-        g.patch.calm = 0
         return
     }
     if jack_under(g.ray, 0.6) is .Some(j) {

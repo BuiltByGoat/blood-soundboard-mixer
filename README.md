@@ -17,7 +17,7 @@ Four tracks are built in, each synthesized in Blood across the same twelve pads:
 | Velvet Dub | 78 BPM, C minor | Laid-back, swung lo-fi dub |
 | Circuit Break | 132 BPM, F minor | Syncopated breakbeat electro |
 
-Pick a track with the switcher in the top-right corner, or press `[` and `]` to step through them. A track is synthesized the first time you choose it and cached after that, so switching back is instant. Pad toggles, knobs, switches, A/B and mute carry over, and the beat LEDs and delay follow the active track's tempo.
+Pick a track with the switcher in the top-right corner, or press `[` and `]` to step through them. Tracks are synthesized in background Web Workers. On desktop all four are prepared shortly after start-up; on touch devices a track is made the first time you choose it, with its progress shown on the button. A prepared track switches instantly. Pad toggles, knobs, switches, A/B and mute carry over, and the beat LEDs and delay follow the active track's tempo.
 
 ## Credits
 

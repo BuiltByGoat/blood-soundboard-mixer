@@ -20,6 +20,7 @@ priv struct Shapes {
     rig: u32
     plugs: Vec<u32>
     leds: Vec<u32>
+    halos: Vec<u32>
     cords: u32
 }
 
@@ -86,9 +87,11 @@ priv fn shapes(plain: bool) -> Shapes needs { Gl } {
     for h in mixer.CABLE_HUES { plugs.push(upload(mixer.plug(h), plain)) }
     let leds: Vec<u32> = []
     for j in mixer.FX_FIRST..mixer.JACKS { leds.push(upload(mixer.led(j), plain)) }
+    let halos: Vec<u32> = []
+    for j in 0u64..mixer.JACKS { halos.push(upload(mixer.halo(j), plain)) }
     let (cv, ci) = if plain { cord_mesh(3, 8) } else { cord_mesh(1, 18) }
     Shapes {
-        rig: upload(mixer.rig(), plain), plugs, leds, cords: Gl.mesh(cv, ci, 1)
+        rig: upload(mixer.rig(), plain), plugs, leds, halos, cords: Gl.mesh(cv, ci, 1)
         board: upload(mixer.board(), plain), box_: upload(mixer.box_body(), plain), desk: upload(mixer.desk(), plain)
         knob: upload(mixer.knob(), plain), lever: upload(mixer.lever(), plain), rocker: upload(mixer.rocker(), plain)
         button: upload(mixer.button(), plain), slider: upload(mixer.slider(), plain), clear: upload(mixer.clear_button(), plain)
@@ -242,6 +245,15 @@ priv fn View.solids(v: View, g: mixer.Game, colour: bool) needs { Gl } {
         }
         Gl.draw(s.leds[n], 1)
     }
+    if colour {
+        for j in 0u64..mixer.JACKS {
+            let lit = halo_level(g, j)
+            if lit > 0.0 {
+                set("uLit", 1, [lit])
+                Gl.draw(s.halos[j], 1)
+            }
+        }
+    }
     // The desk fills the screen, so it goes last and is shaded only where it shows.
     if colour {
         set("uWarm", 1, [0.0f32])
@@ -249,6 +261,22 @@ priv fn View.solids(v: View, g: mixer.Game, colour: bool) needs { Gl } {
     }
     set("uModel", 16, flat(math.Mat4.IDENTITY))
     Gl.draw(s.desk, 1)
+}
+
+/// While a plug is in hand every free jack invites it and the one under it flares;
+/// otherwise the jacks of a live effect route glow softly.
+priv fn halo_level(g: mixer.Game, j: u64) -> f32 {
+    if g.patch.held is .Some(_) {
+        if g.patch.plug_at(j) is .Some(_) { return 0.0 }
+        return if g.patch.hover_jack is .Some(h) && h == j { 1.0 } else { 0.35 }
+    }
+    if !g.powered() { return 0.0 }
+    let state = g.patch.state()
+    for n in 0u64..mixer.FX_COUNT {
+        let s = ((state >> (n.to_u32() * 3)) & 7).to_u64()
+        if s != 0 && (j == mixer.FX_FIRST + n || j == s - 1) { return 0.12 }
+    }
+    0.0
 }
 
 priv fn View.silhouettes(v: View, g: mixer.Game, eye: math.Mat4) needs { Gl } {
@@ -286,6 +314,8 @@ priv fn visible(g: mixer.Game) -> Vec<f32> {
     for e in 0u64..mixer.CABLES * 2 { for x in [g.patch.tip[e].x, g.patch.tip[e].y, g.patch.tip[e].z] { out.push(x) } }
     for i in 0u64..mixer.CABLES { out.push(g.patch.stir[i]) }
     out.push(g.patch.state().to_f32())
+    out.push(if g.patch.held is .Some(e) { e.to_f32() } else { -1.0 })
+    out.push(if g.patch.hover_jack is .Some(j) { j.to_f32() } else { -1.0 })
     out.push(if g.patch.hover_end is .Some(e) { e.to_f32() } else { -1.0 })
     move out
 }

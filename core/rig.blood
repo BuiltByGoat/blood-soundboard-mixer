@@ -20,7 +20,7 @@ priv fn Mesh.silk(mut m: Mesh, s: str, cx: f32, y: f32, cz: f32, h: f32) {
                 continue
             }
             let p = v2(left + (g[k] - '0').to_f32() * unit, cz + h * 0.5 - (g[k + 1] - '0').to_f32() * unit)
-            if prev is .Some(a) { m.stroke_flat(a, p, y, h * 0.075) }
+            if prev is .Some(a) { m.stroke_flat(a, p, y, h * 0.095) }
             prev = .Some(p)
             k += 2
         }
@@ -64,15 +64,15 @@ pub fn rig() -> Mesh {
     for j in 0u64..JACKS { m.socket(j) }
     for j in 0u64..6 {
         let p = jack_top(j)
-        m.silk(JACK_NAMES[j], p.x + 2.9, RAIL_H + 0.006, p.z, 0.42)
+        m.silk(JACK_NAMES[j], p.x + 2.95, RAIL_H + 0.006, p.z, 0.46)
     }
     for j in 6u64..JACKS {
         let p = jack_top(j)
-        let x: f32 = if p.x < 0.0 { -UNIT_X - 0.2 } else { UNIT_X + 0.2 }
-        m.silk(JACK_NAMES[j], x, UNIT_H + 0.006, p.z, 0.46)
+        let x: f32 = if p.x < 0.0 { -UNIT_X - 0.45 } else { UNIT_X + 0.45 }
+        m.silk(JACK_NAMES[j], x, UNIT_H + 0.006, p.z, 0.5)
     }
-    m.silk("TAPE + CRUSH", -UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.42)
-    m.silk("SUB + SPACE", UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.42)
+    m.silk("TAPE + CRUSH", -UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.48)
+    m.silk("SUB + SPACE", UNIT_X, UNIT_H + 0.006, UNIT_Z - UNIT_HZ + 0.75, 0.48)
     move m
 }
 
@@ -91,6 +91,17 @@ pub fn led(j: u64) -> Mesh {
         m.lathe([v2(0.36, 0.0), v2(0.34, 0.09), v2(0.25, 0.10)], 24)
         m.ink = paint(JACK_HUES[j], 0.2, 0.0, GLOW)
         m.lathe([v2(0.25, 0.05), v2(0.25, 0.14), v2(0.19, 0.24), v2(0.10, 0.29), v2(0.0, 0.30)], 24)
+    }
+    move m
+}
+
+/// Glowing collar round jack `j`: marks live patches, and the free jacks while a plug is in hand.
+pub fn halo(j: u64) -> Mesh {
+    let m = Mesh.new()
+    let top = jack_top(j)
+    m.placed(shift(top.x, top.y - 0.42 * JACK_SCALE, top.z)) { mut m =>
+        m.ink = paint(JACK_HUES[j], 0.2, 0.0, GLOW)
+        m.lathe([v2(1.12, 0.0), v2(1.08, 0.07), v2(1.0, 0.09), v2(0.95, 0.06), v2(0.93, 0.0)], 40)
     }
     move m
 }

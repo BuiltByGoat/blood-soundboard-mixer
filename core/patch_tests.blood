@@ -97,3 +97,21 @@ test "dropping a plug on the mat unplugs it" {
     g.lift()
     assert !g.patch.fed(9) && g.patch.plug_at(9) is .None
 }
+
+test "cords come to rest within 0.6 s of plugging or dropping, and stay there" {
+    let c = Patch.new()
+    c.drop_plug(1, math.Vec3.new(8.0, 0.3, 9.0))
+    assert c.plug_in(1, 10)
+    c.drop_plug(3, math.Vec3.new(-6.0, 0.3, 10.0))
+    for _ in 0u32..36 { c.update(1.0 / 60.0) }
+    let at: Vec<math.Vec3> = Vec.from_fn(CABLES * CORD_PTS) { k => c.p[k] }
+    for _ in 0u32..30 { c.update(1.0 / 60.0) }
+    for k in 0u64..CABLES * CORD_PTS { assert c.p[k].distance(at[k]) < 0.05 }
+    let still: Vec<math.Vec3> = Vec.from_fn(CABLES * CORD_PTS) { k => c.p[k] }
+    for _ in 0u32..120 { c.update(1.0 / 60.0) }
+    for k in 0u64..CABLES * CORD_PTS {
+        assert c.p[k].distance(still[k]) == 0.0
+        assert c.v[k].length() == 0.0
+    }
+    for i in 0u64..CABLES { assert c.stir[i] == 0.0 }
+}
